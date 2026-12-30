@@ -29,6 +29,7 @@ namespace Rempart.Audio
         static uint root;
         static int channels; static uint mask;
         static Capture capture;
+        static Radio radio;
         static List<Sess> mine = new List<Sess>();
         static readonly HashSet<string> icons = new HashSet<string>();
         static readonly Dictionary<string, float> owed = new Dictionary<string, float>(); // volumes Windows à rendre
@@ -100,15 +101,17 @@ namespace Rempart.Audio
         }
 
         static bool On(Dictionary<string, object> c) => c.TryGetValue("on", out var v) && Convert.ToBoolean(v);
+        static void Level(Dictionary<string, object> c) { if (c.TryGetValue("v", out var v)) volume = Math.Max(0f, Math.Min(2f, Convert.ToSingle(v))); }
         static void Run(Dictionary<string, object> c)
         {
             switch ((string)c["c"])
             {
                 case "watch": watch = On(c); lastList = ""; icons.Clear(); break;
-                case "start": Stop(); key = (string)c["key"]; state = ""; media.Follow(key); break;
+                case "start": Stop(); Level(c); key = (string)c["key"]; state = ""; media.Follow(key); break;
+                case "radio": Stop(); Level(c); key = (string)c["key"]; state = ""; media.Follow(null); Tune(key, (string)c["url"]); break;
                 case "stop": Stop(); key = null; state = "none"; media.Follow(null); break;
-                case "volume": volume = Math.Max(0f, Math.Min(2f, Convert.ToSingle(c["v"]))); break;
-                case "media": if (key != null) media.Order((string)c["a"]); break;
+                case "volume": Level(c); break;
+                case "media": if (key != null && radio == null) media.Order((string)c["a"]); break;
                 case "pause": paused = On(c); break;
                 case "hear": hear = On(c); if (capture != null) Dim(!hear); break;
                 case "owed": foreach (var p in (Dictionary<string, object>)c["list"]) owed[p.Key] = Convert.ToSingle(p.Value); break;
@@ -120,7 +123,7 @@ namespace Rempart.Audio
         {
             if (failed) { failed = false; Stop(); state = ""; }
             if (watch) SendList();
-            if (key != null) Follow();
+            if (key != null && radio == null) Follow();
             if (owed.Count > 0) Repay();
         }
 
@@ -153,10 +156,19 @@ namespace Rempart.Audio
             State("live");
         }
 
+        static void Tune(string k, string url)
+        {
+            session = 1f;
+            radio = new Radio(url, Gain, Frame,
+                (title, artist) => Send(new { t = "media", key = k, has = true, title, artist, playing = true }),
+                live => Send(new { t = "source", key = k, state = live ? "live" : "closed", muted = false }), Log);
+        }
+
         static void Stop()
         {
             var c = capture; capture = null;
             c?.Dispose();
+            radio?.Dispose(); radio = null;
             if (dimmed) Dim(false);
             mine.Clear(); muted = false;
         }

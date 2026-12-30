@@ -1,6 +1,6 @@
 // Rempart — Convive dans la discussion du salon vocal : panneau (titre, pochette, boutons) et commandes des membres.
 'use strict';
-const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle: BS, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits: P, escapeMarkdown } = require('discord.js');
+const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle: BS, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits: P, StringSelectMenuBuilder, escapeMarkdown } = require('discord.js');
 const spotify = require('./convive-spotify');
 
 const EPH = { flags: MessageFlags.Ephemeral };
@@ -52,28 +52,32 @@ class Chat {
     cv.panel = null; this.sent = null; cv.save();
   }
   payload(g) {
-    const cv = this.cv, m = cv.media, open = cv.source === 'live', on = open && m.has;
+    const cv = this.cv, m = cv.media, open = cv.source === 'live', on = open && m.has, radio = !!cv.radio(), playing = cv.playing();
     const e = new EmbedBuilder().setColor(cv.bot.color(g.id));
-    const state = !open ? 'Coupé' : cv.paused ? 'Diffusion en pause' : !on ? 'En direct' : m.playing ? 'En lecture' : 'En pause';
+    const state = !open ? 'Coupé' : radio ? (cv.paused ? 'En pause' : 'En direct') : cv.paused ? 'Diffusion en pause' : !on ? 'En direct' : m.playing ? 'En lecture' : 'En pause';
     e.setAuthor({ name: `${cv.app.name} · ${state}` });
-    e.setTitle(clean(on && m.title ? m.title : open ? cv.app.name : `${cv.app.name} est fermée`) || '—');
+    e.setTitle(clean(on && m.title ? m.title : open ? cv.app.name : radio ? `${cv.app.name} ne répond pas` : `${cv.app.name} est fermée`) || '—');
     if (on && m.artist) e.setDescription(clean(m.artist));
     const art = on && m.cover && m.cover.title === m.title && m.cover.data ? m.cover.data : null;
     const files = [];
     if (art) { const jpg = art[0] === 0xFF; files.push(new AttachmentBuilder(art, { name: jpg ? 'pochette.jpg' : 'pochette.png' })); e.setThumbnail(`attachment://pochette.${jpg ? 'jpg' : 'png'}`); }
-    const b = (id, emoji, style) => new ButtonBuilder().setCustomId('vg:cv:' + id).setEmoji(emoji).setStyle(style || BS.Secondary).setDisabled(id === 'find' ? !open : !on);
-    const row = new ActionRowBuilder().addComponents(b('prev', '⏮️'), b('toggle', on && m.playing ? '⏸️' : '▶️', BS.Primary), b('next', '⏭️'));
+    const b = (id, emoji, style) => new ButtonBuilder().setCustomId('vg:cv:' + id).setEmoji(emoji).setStyle(style || BS.Secondary).setDisabled(id === 'find' ? !open : radio && id !== 'toggle' ? false : !on);
+    const row = new ActionRowBuilder().addComponents(b('prev', '⏮️'), b('toggle', on && playing ? '⏸️' : '▶️', BS.Primary), b('next', '⏭️'));
     if (cv.isSpotify()) row.addComponents(b('find', '🔎').setLabel('Chercher'));
-    return { key: JSON.stringify([e.toJSON(), row.toJSON(), art && art.length]), body: { embeds: [e], components: [row], files, allowedMentions: { parse: [] } } };
+    const list = cv.sources();
+    const pick = new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('vg:cv:src').setPlaceholder('Radio')
+      .addOptions(list.slice(-25).map(s => ({ label: s.name.slice(0, 100), value: s.key.slice(0, 100), emoji: s.key.startsWith('radio:') ? '📻' : '🎵', default: s.key === cv.app.key }))));
+    return { key: JSON.stringify([e.toJSON(), row.toJSON(), pick.toJSON(), art && art.length]), body: { embeds: [e], components: [row, pick], files, allowedMentions: { parse: [] } } };
   }
 
   /* ───────── Membres ───────── */
-  refusal(i) {
+  /** « any » : reste permis quand la source est coupée, pour pouvoir en changer. */
+  refusal(i, any) {
     const cv = this.cv;
     if (!cv.live || !cv.controls || !cv.place || cv.place.g !== i.guildId) return 'Rien n’est diffusé en ce moment.';
     const v = i.guild && i.guild.voiceStates.cache.get(i.user.id);
     if (!v || v.channelId !== cv.place.channel) return `Rejoins <#${cv.place.channel}> pour piloter la musique.`;
-    if (cv.source !== 'live') return `${cv.app.name} est fermée.`;
+    if (cv.source !== 'live' && !any) return cv.radio() ? `${cv.app.name} ne répond pas.` : `${cv.app.name} est fermée.`;
     return null;
   }
   /** Deux clics presque simultanés ne comptent qu'une fois. */
@@ -90,21 +94,23 @@ class Chat {
     }
   }
   component(i) {
-    const no = this.refusal(i), id = i.customId.split(':')[2];
+    const id = i.customId.split(':')[2], no = this.refusal(i, id === 'src' || (['prev', 'next'].includes(id) && !!this.cv.radio()));
     if (no) return i.reply(Object.assign({ content: no }, EPH));
     if (i.isModalSubmit()) return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.fields.getTextInputValue('titre')); });
     if (id === 'find') {
       const input = new TextInputBuilder().setCustomId('titre').setLabel('Titre ou artiste').setStyle(TextInputStyle.Short).setMinLength(2).setMaxLength(100).setRequired(true);
       return i.showModal(new ModalBuilder().setCustomId('vg:cv:find').setTitle('Lancer une musique').addComponents(new ActionRowBuilder().addComponents(input)));
     }
+    if (id === 'src') return this.guarded(i, async () => { await i.deferUpdate(); this.cv.choose(i.values[0]); });
     if (!['prev', 'toggle', 'next'].includes(id)) return undefined;
     return this.guarded(i, async () => { await i.deferUpdate(); await this.order(id); });
   }
   command(i, name) {
-    const no = this.refusal(i);
+    const no = this.refusal(i, name === 'radio');
     if (no) return i.reply(Object.assign({ content: no }, EPH));
+    if (name === 'radio') return this.guarded(i, async () => { await i.deferReply(); this.cv.choose(i.options.getString('station')); await i.editReply({ content: `📻 **${clean(this.cv.app.name)}**`, allowedMentions: { parse: [] } }); });
     if (name === 'jouer') return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.options.getString('titre'), i.options.getBoolean('ensuite')); });
-    const [a, text] = { pause: ['toggle', this.cv.media.playing ? '⏸️ En pause.' : '▶️ C’est reparti.'], suivant: ['next', '⏭️ Titre suivant.'], precedent: ['prev', '⏮️ Titre précédent.'] }[name];
+    const [a, text] = { pause: ['toggle', this.cv.playing() ? '⏸️ En pause.' : '▶️ C’est reparti.'], suivant: ['next', this.cv.radio() ? '⏭️ Radio suivante.' : '⏭️ Titre suivant.'], precedent: ['prev', this.cv.radio() ? '⏮️ Radio précédente.' : '⏮️ Titre précédent.'] }[name];
     return this.guarded(i, async () => { await i.deferReply(EPH); await this.order(a); await i.editReply(text); });
   }
   async request(i, text, later) {

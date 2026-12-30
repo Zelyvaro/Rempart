@@ -2,6 +2,7 @@
 'use strict';
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, MessageFlags, ChannelType } = require('discord.js');
 const U = require('./util');
+const { RADIOS } = require('../convive-radios');
 
 const EPH = { flags: MessageFlags.Ephemeral };
 const P = PermissionFlagsBits;
@@ -66,6 +67,8 @@ function builtins() {
     { cat: 'Musique', b: S().setName('jouer').setDescription('Lancer une musique dans le vocal')
       .addStringOption(o => o.setName('titre').setDescription('Titre, artiste ou lien Spotify').setRequired(true).setMaxLength(200).setAutocomplete(true))
       .addBooleanOption(o => o.setName('ensuite').setDescription('Après le titre en cours')) },
+    { cat: 'Musique', b: S().setName('radio').setDescription('Mettre une radio dans le vocal')
+      .addStringOption(o => o.setName('station').setDescription('Radio').setRequired(true).addChoices(...RADIOS.map(r => ({ name: r.name, value: r.key })))) },
     { cat: 'Musique', b: S().setName('pause').setDescription('Mettre la musique en pause ou la reprendre') },
     { cat: 'Musique', b: S().setName('suivant').setDescription('Titre suivant') },
     { cat: 'Musique', b: S().setName('precedent').setDescription('Titre précédent') },
@@ -252,7 +255,7 @@ module.exports = (bot) => {
         return i.editReply({ embeds: [new EmbedBuilder().setColor(s.online ? 0x22C55E : 0xEF4444).setTitle(f.title || s.name || 'Serveur FiveM')
           .setDescription(s.online ? `🟢 En ligne · **${s.players.length}${s.max ? ' / ' + s.max : ''}** joueurs${f.connect ? '\n`' + f.connect + '`' : ''}` : '🔴 Hors ligne')] });
       }
-      case 'jouer': case 'pause': case 'suivant': case 'precedent': return bot.convive ? bot.convive.chat.command(i, name) : reply(i, 'Rien n’est diffusé en ce moment.');
+      case 'jouer': case 'radio': case 'pause': case 'suivant': case 'precedent': return bot.convive ? bot.convive.chat.command(i, name) : reply(i, 'Rien n’est diffusé en ce moment.');
       default: return reply(i, 'Commande inconnue.');
     }
   }

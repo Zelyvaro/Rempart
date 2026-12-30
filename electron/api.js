@@ -4,6 +4,7 @@ const fs = require('fs');
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const U = require('./bot/util');
 const migrate = require('./migrate');
+const radios = require('./convive-radios');
 
 const fail = (msg) => { const e = new Error(msg); e.expected = true; return e; };
 const CH = {
@@ -248,13 +249,13 @@ function createApi({ bot, store, hub, host, convive }) {
     'app.info': () => host.info(),
     'app.open': (a) => host.openPath(String(a.what || '')),
 
-    'convive.open': (a, ctx) => { ctx.client.convive = true; convive.watch(true); return { state: convive.state(), apps: convive.apps, icons: convive.icons }; },
+    'convive.open': (a, ctx) => { ctx.client.convive = true; convive.watch(true); return { state: convive.state(), apps: convive.apps, radios: radios.LIST, icons: Object.assign({}, radios.ICONS, convive.icons) }; },
     'convive.close': (a, ctx) => { ctx.client.convive = false; H().emit('watchers'); return null; },
     'convive.channels': (a) => convive.channels(guildOf(a)),
     'convive.join': (a) => convive.join(a.g, a.channel, a.app),
     'convive.leave': () => convive.leave(),
     'convive.app': (a) => convive.setApp(a.key),
-    'convive.volume': (a) => convive.setVolume(a.v),
+    'convive.volume': (a) => convive.setVolume(a.v, a.radio),
     'convive.pause': (a) => convive.setPaused(a.on),
     'convive.hear': (a) => convive.setHear(a.on),
     'convive.controls': (a) => convive.setControls(a.on),

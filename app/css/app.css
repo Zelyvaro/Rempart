@@ -725,6 +725,8 @@ code { font-family: var(--mono); }
 .cv-vol input:active::-webkit-slider-thumb { transform: scale(1.2); }
 .cv-vol input:focus-visible { outline: 2px solid var(--brand2); outline-offset: 2px; border-radius: 8px; }
 .cv-hear { display: flex; align-items: center; gap: 12px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.cv-src { display: grid; gap: inherit; align-content: start; min-width: 0; }
+.cv-hear[hidden] { display: none; }
 .cv-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; align-content: start; }
 .cv-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 0; padding: 16px 8px 13px; border-radius: 14px; background: var(--glass); border: 1px solid transparent; transition: background .2s, border-color .2s, transform .3s var(--spring); }
 .cv-tile:hover { background: var(--glass2); transform: translateY(-2px); }

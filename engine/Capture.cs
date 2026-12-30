@@ -15,14 +15,13 @@ namespace Rempart.Audio
 
         readonly Action<byte[]> onFrame;
         readonly Action<string> onError;
-        readonly Func<float, float> gain; // reçoit la crête brute de la trame, renvoie le volume à appliquer
         readonly AutoResetEvent ready = new AutoResetEvent(false);
         readonly ManualResetEvent quit = new ManualResetEvent(false);
         readonly Thread thread;
         readonly uint pid, mask;
         readonly int channels;
         readonly float[] left, right;
-        float applied, limit = 1f;
+        readonly Mix mix;
         bool started;
 
         /// <param name="channels">Canaux de la sortie de l'appli : au-delà de la stéréo, on mixe nous-mêmes (Windows perdrait 14 dB en 7.1).</param>
@@ -45,7 +44,7 @@ namespace Rempart.Audio
                 }
                 c++;
             }
-            this.pid = pid; this.gain = gain; this.onFrame = onFrame; this.onError = onError;
+            this.pid = pid; mix = new Mix(gain); this.onFrame = onFrame; this.onError = onError;
             thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "capture" };
             thread.SetApartmentState(ApartmentState.MTA);
             thread.Start();
@@ -103,7 +102,6 @@ namespace Rempart.Audio
                 Check(client.Start(), "démarrage");
                 var buf = new float[Frame * 2];
                 int fill = 0;
-                applied = 0f;
                 int task = 0; AvSetMmThreadCharacteristics("Pro Audio", ref task);
                 var waits = new WaitHandle[] { quit, ready };
                 while (WaitHandle.WaitAny(waits, 1000) != 0)
@@ -120,7 +118,7 @@ namespace Rempart.Audio
                             float l = 0, r = 0;
                             if (!silent) for (int c = 0; c < channels; c++) { l += src[c] * left[c]; r += src[c] * right[c]; }
                             buf[fill++] = l; buf[fill++] = r;
-                            if (fill == buf.Length) { onFrame(Finish(buf)); fill = 0; }
+                            if (fill == buf.Length) { onFrame(mix.Finish(buf)); fill = 0; }
                         }
                         cap.ReleaseBuffer(frames);
                     }
@@ -133,40 +131,6 @@ namespace Rempart.Audio
                 try { client?.Stop(); } catch { }
                 if (client != null) Marshal.ReleaseComObject(client);
             }
-        }
-
-        /// <summary>Volume sans clic (rampe sur la trame) puis limiteur : jamais de saturation, même volume poussé.</summary>
-        byte[] Finish(float[] s)
-        {
-            float raw = 0;
-            for (int i = 0; i < s.Length; i++) raw = Math.Max(raw, Math.Abs(s[i]));
-            float target = gain(raw), g = applied, step;
-            if (target > 0 && g > target * 4f) g = target; // le volume Windows a remonté d'un coup : on suit sans rampe
-            step = (target - g) / Frame;
-            float peak = 0;
-            for (int i = 0; i < s.Length; i += 2)
-            {
-                g += step;
-                s[i] *= g; s[i + 1] *= g;
-                peak = Math.Max(peak, Math.Max(Math.Abs(s[i]), Math.Abs(s[i + 1])));
-            }
-            applied = target;
-            float want = peak > 0.97f ? 0.97f / peak : 1f;
-            float to = want < limit ? want : limit + (want - limit) * 0.08f;
-            float from = want < limit ? want : limit;
-            limit = to;
-            var pcm = new byte[s.Length * 2];
-            fixed (byte* bp = pcm)
-            {
-                short* d = (short*)bp;
-                for (int i = 0; i < s.Length; i++)
-                {
-                    float k = from + (to - from) * (i / (float)s.Length);
-                    float v = s[i] * k * 32767f;
-                    d[i] = v > 32767f ? short.MaxValue : v < -32768f ? short.MinValue : (short)Math.Round(v);
-                }
-            }
-            return pcm;
         }
     }
 }

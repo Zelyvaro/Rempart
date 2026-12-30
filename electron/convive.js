@@ -1,4 +1,4 @@
-// Rempart — Convive : diffuse dans un salon vocal le son d'une seule appli du PC.
+// Rempart — Convive : diffuse dans un salon vocal le son d'une seule appli du PC, ou une radio.
 // Moteur Windows (engine/RempartAudio.exe) → Opus 48 kHz stéréo → Discord, une trame de 20 ms à la fois, cadencée par la capture.
 'use strict';
 const { EventEmitter } = require('events');
@@ -9,6 +9,7 @@ const { ChannelType, PermissionFlagsBits: P } = require('discord.js');
 const { joinVoiceChannel, VoiceConnectionStatus: VS, VoiceConnectionDisconnectReason: Why } = require('@discordjs/voice');
 const OpusScript = require('opusscript');
 const spotify = require('./convive-spotify');
+const radios = require('./convive-radios');
 const { Chat } = require('./convive-chat');
 const { Profile } = require('./convive-profile');
 
@@ -27,9 +28,11 @@ class Convive extends EventEmitter {
     let s = {};
     try { s = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch (e) { /* premier lancement */ }
     const vol = Number(s.volume);
-    this.app = s.app && s.app.key ? { key: String(s.app.key), name: String(s.app.name || s.app.key) } : null;
+    const kept = a => (a && a.key && (!String(a.key).startsWith('radio:') || radios.find(a.key)) ? { key: String(a.key), name: String(a.name || a.key) } : null);
+    this.app = kept(s.app);      // appli ou radio diffusée
+    this.last = kept(s.last);    // dernière appli, proposée aux membres pendant une radio
     this.place = s.place && s.place.g ? { g: String(s.place.g), channel: String(s.place.channel || '') } : null;
-    this.volume = Number.isFinite(vol) ? clamp(vol, 0, 1.5) : 0.6;
+    this.volumes = { app: Number.isFinite(vol) ? clamp(vol, 0, 1.5) : 0.6, radio: radios.VOLUME }; // celui des radios n'est pas retenu
     this.hear = s.hear !== false;
     this.owed = s.owed && typeof s.owed === 'object' ? s.owed : {};
     this.name = typeof s.name === 'string' ? s.name.slice(0, 32) : 'Zelytify';
@@ -62,18 +65,24 @@ class Convive extends EventEmitter {
 
   log(m) { this.emit('log', 'convive : ' + m); }
   save() {
-    try { fs.writeFileSync(this.file, JSON.stringify({ app: this.app, place: this.place, volume: this.volume, hear: this.hear, name: this.name, controls: this.controls, owed: this.owed, panel: this.panel, worn: this.worn }, null, 2)); } catch (e) { /* disque plein */ }
+    try { fs.writeFileSync(this.file, JSON.stringify({ app: this.app, last: this.last, place: this.place, volume: this.volumes.app, hear: this.hear, name: this.name, controls: this.controls, owed: this.owed, panel: this.panel, worn: this.worn }, null, 2)); } catch (e) { /* disque plein */ }
   }
   state() {
     const g = this.place && this.bot.guild(this.place.g);
     const c = g && g.channels.cache.get(this.place.channel);
     return {
-      app: this.app, place: this.place, guildName: g ? g.name : null, channelName: c ? c.name : null,
-      volume: this.volume, hear: this.hear, paused: this.paused, live: this.live, voice: this.voice, source: this.source, muted: this.muted,
+      app: this.app, radio: !!this.radio(), place: this.place, guildName: g ? g.name : null, channelName: c ? c.name : null,
+      volume: this.volume, volumes: this.volumes, hear: this.hear, paused: this.paused, live: this.live, voice: this.voice, source: this.source, muted: this.muted,
       since: this.since || null, error: this.error, name: this.name, logoId: this.profile.id, controls: this.controls,
     };
   }
   push() { this.emit('state', this.state()); this.chat.sync(); }
+  get volume() { return this.volumes[this.radio() ? 'radio' : 'app']; }
+  radio() { return this.app ? radios.find(this.app.key) : null; }
+  /** Ce qu'entendent les membres : une radio « joue » tant que la diffusion n'est pas en pause. */
+  playing() { return this.radio() ? !this.paused : this.media.playing; }
+  /** Sources que les membres peuvent choisir : les radios, et l'appli diffusée ou la dernière. */
+  sources() { const a = this.radio() ? this.last : this.app; return radios.LIST.concat(a || []); }
   isSpotify() { return !!this.app && this.app.key === 'spotify.exe'; }
 
   /* ───────── Moteur audio ───────── */
@@ -114,10 +123,16 @@ class Convive extends EventEmitter {
     this.send({ c: 'pause', on: this.paused });
     if (Object.keys(this.owed).length) this.send({ c: 'owed', list: this.owed });
     if (this.watching) this.send({ c: 'watch', on: true });
-    if (this.live && this.app) this.send({ c: 'start', key: this.app.key });
+    if (this.live && this.app) this.tune();
     return p;
   }
   send(o) { if (this.proc && this.proc.stdin.writable) this.proc.stdin.write(JSON.stringify(o) + '\n'); }
+  tune() {
+    const r = this.radio();
+    this.media = r ? { has: true, title: '', artist: '', playing: true, cover: null } : NOTHING;
+    // Le volume part avec la source : l'ancienne n'est jamais entendue au volume de la nouvelle.
+    this.send(r ? { c: 'radio', key: r.key, url: r.url, v: this.volume } : { c: 'start', key: this.app.key, v: this.volume });
+  }
   /** Moteur inutile : fermer son entrée suffit, il remet les volumes Windows puis s'arrête. */
   relax() {
     if (!this.proc || this.live || this.watching || Object.keys(this.owed).length) return;
@@ -133,6 +148,7 @@ class Convive extends EventEmitter {
     if (m.t === 'media' || m.t === 'cover' || m.t === 'mediaDone') {
       if (!this.app || m.key !== this.app.key) return;
       if (m.t === 'mediaDone') { this.emit('mediaDone', m); return; }
+      if (this.radio()) { this.onAir(m); return; }
       this.media = m.t === 'media' ? { has: m.has, title: m.title, artist: m.artist, playing: m.playing, cover: this.media.cover }
         : Object.assign({}, this.media, { cover: { title: m.title, data: m.data ? Buffer.from(m.data, 'base64') : null } });
       this.chat.sync();
@@ -142,10 +158,22 @@ class Convive extends EventEmitter {
       if (!this.live || !this.app || m.key !== this.app.key) return;
       const was = this.source;
       this.source = m.state; this.muted = !!m.muted;
-      if (was === 'live' && m.state === 'closed') this.emit('notice', { title: `${this.app.name} s’est fermée`, body: 'Plus rien n’est diffusé. La diffusion reprend si tu la rouvres.' });
+      if (was === 'live' && m.state === 'closed') this.emit('notice', { title: this.radio() ? `${this.app.name} ne répond plus` : `${this.app.name} s’est fermée`, body: this.radio() ? 'La diffusion reprend dès que la radio revient.' : 'Plus rien n’est diffusé. La diffusion reprend si tu la rouvres.' });
       if (m.state === 'echo') this.emit('notice', { title: 'Diffusion coupée', body: `Discord tourne dans ${this.app.name} : son son aurait fait de l’écho.` });
       this.push();
     }
+  }
+  /** Titre annoncé par la radio. Certaines n'envoient qu'un code (« 5572 - 5572 »), à traduire. */
+  async onAir(m) {
+    const r = this.radio(), n = this.airing = (this.airing || 0) + 1;
+    let t = { title: m.title, artist: m.artist };
+    if (r.titles && t.title === t.artist && /^\S*\d$/.test(t.title)) {
+      this.media = Object.assign({}, this.media, { title: '', artist: '' }); this.chat.sync();
+      t = (await r.titles(t.title)) || { title: '', artist: '' };
+      if (n !== this.airing || !this.live || this.radio() !== r) return;
+    }
+    this.media = Object.assign({}, this.media, t);
+    this.chat.sync();
   }
   /** Interface ouverte sur la page : la liste des applis se tient à jour. */
   watch(on) {
@@ -208,7 +236,7 @@ class Convive extends EventEmitter {
   join(gid, channel, key) {
     if (!this.bot.ready) throw fail('Le bot est hors ligne.');
     if (key) this.pick(key);
-    if (!this.app) throw fail('Choisis une appli.');
+    if (!this.app) throw fail('Choisis une radio ou une appli.');
     const before = this.place;
     this.place = { g: String(gid || ''), channel: String(channel || '') };
     const c = this.target();
@@ -219,7 +247,7 @@ class Convive extends EventEmitter {
     const first = !this.live;
     if (first) { this.engine(); this.live = true; this.paused = false; this.since = Date.now(); }
     this.error = null; this.tries = 0;
-    if (first) { this.source = 'live'; this.send({ c: 'pause', on: false }); this.send({ c: 'start', key: this.app.key }); }
+    if (first) { this.source = 'live'; this.send({ c: 'pause', on: false }); this.tune(); }
     this.save();
     this.connect();
     this.push();
@@ -292,6 +320,7 @@ class Convive extends EventEmitter {
     this.error = why || null;
     if (was && why) { this.log(why); this.emit('notice', { title: 'Diffusion arrêtée', body: why }); }
     this.media = NOTHING;
+    this.volumes.radio = radios.VOLUME;
     this.push();
     this.profile.sync();
     this.relax();
@@ -322,15 +351,34 @@ class Convive extends EventEmitter {
   pick(key) {
     key = String(key || '');
     if (this.app && this.app.key === key) return;
-    const a = this.apps.find(x => x.key === key);
+    const a = radios.find(key) || this.apps.find(x => x.key === key) || (this.last && this.last.key === key ? this.last : null);
     if (!a) throw fail('Cette appli n’est plus ouverte.');
+    if (this.app && !this.radio()) this.last = this.app;
     this.app = { key: a.key, name: a.name };
+    this.airing = (this.airing || 0) + 1;
     this.media = NOTHING;
+    if (this.live) this.volumes.radio = radios.VOLUME;
     this.save();
-    if (this.live) { this.error = null; this.source = 'live'; this.muted = false; this.send({ c: 'start', key }); }
+    if (this.live) { this.error = null; this.source = 'live'; this.muted = false; this.tune(); }
   }
   setApp(key) { this.pick(key); this.push(); return this.state(); }
-  setVolume(v) { v = Number(v); if (!Number.isFinite(v)) throw fail('Volume invalide.'); this.volume = clamp(v, 0, 1.5); this.send({ c: 'volume', v: this.volume }); clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 500); this.push(); return this.state(); }
+  /** Choix d'un membre : il veut l'entendre, donc plus de pause. */
+  choose(key) {
+    if (!this.live) throw fail('Rien n’est diffusé.');
+    if (!this.sources().some(s => s.key === key)) throw fail('Cette source n’est plus proposée.');
+    if (this.paused) { this.paused = false; this.send({ c: 'pause', on: false }); }
+    return this.setApp(key);
+  }
+  /** « radio » : le réglage vise les radios (vrai) ou les applis (faux) ; sans précision, la source en cours. */
+  setVolume(v, radio) {
+    v = Number(v);
+    if (!Number.isFinite(v)) throw fail('Volume invalide.');
+    this.volumes[(radio === undefined || radio === null ? !!this.radio() : radio) ? 'radio' : 'app'] = clamp(v, 0, 1.5);
+    this.send({ c: 'volume', v: this.volume });
+    clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 500);
+    this.push();
+    return this.state();
+  }
   setPaused(on) { if (!this.live) throw fail('Rien n’est diffusé.'); this.paused = !!on; this.send({ c: 'pause', on: this.paused }); this.push(); return this.state(); }
   setHear(on) { this.hear = !!on; this.send({ c: 'hear', on: this.hear }); this.save(); this.push(); return this.state(); }
 
@@ -346,6 +394,12 @@ class Convive extends EventEmitter {
   /** toggle | next | prev : par Windows, sinon par Spotify lui-même. */
   async control(a) {
     if (!this.live) throw fail('Rien n’est diffusé.');
+    if (this.radio()) {
+      if (a === 'toggle') { this.setPaused(!this.paused); return; }
+      const l = radios.LIST, i = l.findIndex(r => r.key === this.app.key);
+      this.choose(l[(i + (a === 'next' ? 1 : l.length - 1)) % l.length].key);
+      return;
+    }
     const done = new Promise(r => {
       const end = ok => { clearTimeout(t); this.off('mediaDone', on); r(ok); };
       const on = m => { if (m.a === a) end(m.ok); };

@@ -119,8 +119,10 @@
   const CVAPPS = [['spotify.exe', 'Spotify', '#1ED760', '#0B8F3C', 1, 1], ['chrome.exe', 'Google Chrome', '#FBBF24', '#EA4335', 1, 0], ['vlc.exe', 'VLC', '#FB923C', '#EA580C', 1, 0], ['ets2.exe', 'Euro Truck Simulator 2', '#60A5FA', '#1D4ED8', 1, 1], ['fortnite.exe', 'Fortnite', '#C084FC', '#7C3AED', 1, 0], ['notes.exe', 'Bloc-notes', '#94A3B8', '#475569', 0, 0]];
   const CVICONS = Object.fromEntries(CVAPPS.map(a => [a[0], gicon(a[1][0], a[2], a[3])]));
   CVAPPS.forEach((a, i) => { CVAPPS[i] = { key: a[0], name: a[1], sound: !!a[4], playing: !!a[5] }; });
-  const CV = { app: { key: 'spotify.exe', name: 'Spotify' }, place: { g: GUILDS[0].id, channel: chId(GUILDS[0].id, 'Salon vocal') }, guildName: GUILDS[0].name, channelName: 'Salon vocal', volume: 0.6, hear: true, paused: false, live: false, voice: 'off', source: 'none', muted: false, since: null, error: null };
-  const cvApp = key => { const a = CVAPPS.find(x => x.key === key); CV.app = { key: a.key, name: a.name }; };
+  const CV = { app: { key: 'spotify.exe', name: 'Spotify' }, place: { g: GUILDS[0].id, channel: chId(GUILDS[0].id, 'Salon vocal') }, guildName: GUILDS[0].name, channelName: 'Salon vocal', volume: 0.6, volumes: { app: 0.6, radio: 0.05 }, hear: true, paused: false, live: false, voice: 'off', source: 'none', muted: false, since: null, error: null };
+  const CVRADIOS = [{ key: 'radio:skyrock', name: 'Skyrock' }, { key: 'radio:nrj', name: 'NRJ' }];
+  Object.assign(CVICONS, { 'radio:skyrock': gicon('SKY', '#2B2F3A', '#0B0D12'), 'radio:nrj': gicon('NRJ', '#FF4B55', '#C4001A') });
+  const cvApp = key => { const a = CVAPPS.concat(CVRADIOS).find(x => x.key === key); CV.radio = key.startsWith('radio:'); CV.volumes.radio = 0.05; CV.volume = CV.volumes[CV.radio ? 'radio' : 'app']; CV.app = { key: a.key, name: a.name }; };
   const cvPush = () => { emitMsg({ t: 'convive', data: clone(CV) }); return CV; };
   let cvT = null, CV_LOGO = null;
   Object.assign(CV, { name: 'Zelytify', logoId: null, controls: true });
@@ -136,13 +138,13 @@
     'import.detect': () => ({ found: false }),
     'app.info': () => ({ version: window.VIGIL_VERSION, autostart: true, notify: true, port: 47900, hostname: 'PC-ALEX' }),
     'app.open': () => null,
-    'convive.open': () => { cvWatch(true); return { state: CV, apps: CVAPPS, icons: CVICONS }; },
+    'convive.open': () => { cvWatch(true); return { state: CV, apps: CVAPPS, radios: CVRADIOS, icons: CVICONS }; },
     'convive.close': () => { cvWatch(false); return null; },
     'convive.channels': a => META[a.g].channels.filter(c => c.type === 'voice').map((c, i) => ({ id: c.id, name: c.name, limit: i ? 5 : 0, ok: true, users: users.slice(i * 4, i * 4 + 3 - i).map(u => ({ id: u.id, name: u.name, avatar: u.avatar })) })),
     'convive.join': a => { if (a.app) cvApp(a.app); CV.place = { g: a.g, channel: a.channel }; CV.guildName = GUILDS.find(g => g.id === a.g).name; CV.channelName = META[a.g].channels.find(c => c.id === a.channel).name; CV.live = true; CV.voice = 'ready'; CV.source = 'live'; CV.since = Date.now(); return cvPush(); },
     'convive.leave': () => { CV.live = false; CV.voice = 'off'; CV.source = 'none'; CV.paused = false; return cvPush(); },
     'convive.app': a => { cvApp(a.key); return cvPush(); },
-    'convive.volume': a => { CV.volume = a.v; return CV; }, 'convive.pause': a => { CV.paused = !!a.on; return cvPush(); }, 'convive.hear': a => { CV.hear = !!a.on; return cvPush(); },
+    'convive.volume': a => { CV.volumes[a.radio ? 'radio' : 'app'] = a.v; CV.volume = CV.volumes[CV.radio ? 'radio' : 'app']; return CV; }, 'convive.pause': a => { CV.paused = !!a.on; return cvPush(); }, 'convive.hear': a => { CV.hear = !!a.on; return cvPush(); },
     'convive.controls': a => { CV.controls = !!a.on; return cvPush(); }, 'convive.logo': () => CV_LOGO,
     'convive.profile': a => { if (a.name !== undefined) CV.name = a.name.trim(); if (a.logo !== undefined) { CV_LOGO = a.logo; CV.logoId = a.logo ? String(Date.now()) : null; } return cvPush(); },
     'guilds': () => GUILDS,
@@ -184,7 +186,7 @@
     ['ping', 'Latence du bot', 'general'], ['aide', 'Liste des commandes', 'general'], ['serveur', 'Informations sur le serveur', 'general'], ['membre', 'Profil d’un membre', 'general'], ['avatar', 'Avatar d’un membre', 'general'],
     ['avertir', 'Avertir un membre', 'moderation'], ['sanctions', 'Casier d’un membre', 'moderation'], ['pardonner', 'Effacer les avertissements', 'moderation'], ['exclure', 'Exclure temporairement', 'moderation'], ['reintegrer', 'Lever une exclusion', 'moderation'], ['expulser', 'Expulser un membre', 'moderation'], ['bannir', 'Bannir un membre', 'moderation'], ['debannir', 'Débannir', 'moderation'], ['purger', 'Supprimer des messages', 'moderation'], ['lenteur', 'Mode lent', 'moderation'], ['verrouiller', 'Verrouiller un salon', 'moderation'], ['deverrouiller', 'Déverrouiller un salon', 'moderation'],
     ['ticket', 'Gérer le ticket', 'tickets'], ['rang', 'Ton niveau', 'levels'], ['classement', 'Classement', 'levels'],
-    ['suggestion', 'Proposer une idée', 'community'], ['giveaway', 'Giveaways', 'community'], ['sondage', 'Créer un sondage', 'community'], ['annonce', 'Publier une annonce', 'tools'], ['fivem', 'Statut du serveur FiveM', 'tools'],
+    ['suggestion', 'Proposer une idée', 'community'], ['giveaway', 'Giveaways', 'community'], ['sondage', 'Créer un sondage', 'community'], ['annonce', 'Publier une annonce', 'tools'], ['fivem', 'Statut du serveur FiveM', 'tools'], ['radio', 'Mettre une radio dans le vocal', 'community'],
   ].map(([name, description, cat]) => ({ name, description, cat }));
   function snapshot() { return { bot: BOT, guilds: GUILDS, version: window.VIGIL_VERSION, local: true, invite: 'https://discord.com/oauth2/authorize?client_id=1399999999999999999', catalog: CATALOG, convive: clone(CV) }; }
   function pairInfo() { return { code: '482 913'.replace(' ', ''), port: 47900, ips: [{ ip: '192.168.1.42', name: 'Wi-Fi' }, { ip: '100.84.12.9', name: 'Tailscale', tailscale: true }], devices: [{ id: 'd1', name: 'Redmi Note 14', created: now - 6 * D, seen: now - 3 * 60000, online: true }, { id: 'd2', name: 'iPad du salon', created: now - 30 * D, seen: now - 2 * D, online: false }], qr: QR, url: 'http://192.168.1.42:47900/#p=482913' }; }

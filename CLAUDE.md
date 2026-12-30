@@ -18,7 +18,7 @@ Bot Discord multi-serveurs + application de gestion (Windows / Android / web). S
 - `installer/` : installateur WPF net48 (payload zip + "VIGILPK1"), clé Run HKCU « Rempart ».
 - `android/` : Capacitor (http + cleartext), plugin `VigilNativePlugin`.
 
-## Convive (son d'une appli dans un salon vocal, depuis la 1.1.0)
+## Convive (son d'une appli ou radio dans un salon vocal, depuis la 1.1.0)
 - Choix de l'utilisateur (2026-12-30) : une fonction de Rempart, pas un bot séparé. C'est donc Rempart qui apparaît dans le vocal.
 - `engine/` = `RempartAudio.exe` (C# net48, `npm run engine`, embarqué dans `resources/engine`) : liste des applis, capture d'un seul processus et de ses enfants (process loopback), mixage stéréo, limiteur. Trames binaires sur stdout, commandes JSON sur stdin, s'arrête quand stdin se ferme.
 - `electron/convive.js` = Opus (opusscript) + `@discordjs/voice` (DAVE via `@snazzah/davey`, obligatoire en vocal). Paquets envoyés au rythme de la capture avec `playOpusPacket`, sans AudioPlayer : pas de tampon qui prend du retard. Page `app/js/page-convive.js`, méthodes `convive.*`.
@@ -29,6 +29,10 @@ Bot Discord multi-serveurs + application de gestion (Windows / Android / web). S
 - `electron/convive-spotify.js` = `spotify_cli.exe`, l'outil officiel livré avec Spotify (vérifié en 1.314) : recherche, file, lecture, sans clé ni compte développeur. `/jouer` passe par la file puis « suivant », pour que la playlist reprenne après le titre ; sinon lecture directe.
 - `electron/convive-chat.js` = panneau (`panel` dans `convive.json`, supprimé à la sortie ou au démarrage suivant) et commandes. Il faut être dans le salon du bot. Discord refuse l'épinglage dans la discussion d'un vocal (« This message cannot be pinned in this channel », constaté le 2026-12-30).
 - `electron/convive-profile.js` = nom (« Zelytify » par défaut) et logo portés sur le serveur pendant la diffusion (`editMe`). L'ancien profil est noté dans `worn` et rendu à la sortie. Discord peut refuser des changements de photo trop fréquents : nouvel essai 10 min plus tard.
+- **Radios** (1.2.0) : `electron/convive-radios.js` = une ligne par radio (nom, flux officiel, vignette). Clé `radio:xxx` à la place du nom de l'exécutable partout (`app`, `convive.app`, `convive.join`). `engine/Radio.cs` lit le flux MP3 (décodeur ACM de Windows, passage en 48 kHz, réserve, reprise après coupure) et sort par le même `Mix.cs` que la capture : jamais de son sur le PC. Les titres ICY sont calés sur le son envoyé.
+- Volume : `volumes.app` (retenu) et `volumes.radio`, remis à 5 % à chaque lancement d'une radio (demande de l'utilisateur, 2026-12-30 : trop fort dans Discord sinon). Il part avec la commande `start` / `radio`, jamais avant, pour ne pas faire hurler l'ancienne source.
+- NRJ n'envoie que des codes (« 5572 - 5572 ») : le vrai titre vient de `players.nrjaudio.fm/wr_api` (champ `sg`), rien ne s'affiche s'il se tait. Une pub passe à chaque connexion à NRJ, elle vient du flux. Le site nrj.fr est derrière Cloudflare, ne pas l'utiliser.
+- Pendant une radio, précédent / suivant changent de station, et le menu du panneau (`vg:cv:src`) ou `/radio` choisit la source ; la dernière appli (`last`) y reste proposée.
 - Tester sans Discord : `Convive` avec un faux bot, `target`, `blocked` et `connect` remplacés ; source sonore à amplitude 65 à 200 sur 32767 (inaudible).
 
 ## Règles

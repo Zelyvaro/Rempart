@@ -1,4 +1,4 @@
-/* Rempart — Convive : le son d'une appli du PC dans un salon vocal. */
+/* Rempart — Convive : le son d'une appli du PC, ou une radio, dans un salon vocal. */
 (function () {
   'use strict';
   const { $, $$, esc, I, h, S, call, act, quiet, toast } = V;
@@ -9,7 +9,7 @@
     if (!s.live) return s.error ? ['error', s.error] : ['stopped', 'Prêt'];
     if (s.voice === 'connecting') return ['connecting', 'Connexion…'];
     if (s.voice !== 'ready') return ['connecting', 'Reconnexion…'];
-    if (s.source === 'closed') return ['error', `${s.app.name} est fermée`];
+    if (s.source === 'closed') return ['error', s.radio ? `${s.app.name} ne répond pas` : `${s.app.name} est fermée`];
     if (s.source === 'echo') return ['error', 'Coupée : Discord tourne dans cette appli'];
     if (s.muted) return ['error', 'Muette dans le mixeur Windows'];
     if (s.paused) return ['connecting', 'En pause'];
@@ -20,7 +20,7 @@
     title: 'Convive',
     render(root, ctx) {
       root.classList.add('stack');
-      let st = S.convive || {}, apps = [], icons = {}, rooms = null, drag = false;
+      let st = S.convive || {}, apps = [], radios = [], icons = {}, rooms = null, drag = false;
       const sel = {
         app: st.app ? st.app.key : null,
         g: (st.place && S.guilds.some(g => g.id === st.place.g) && st.place.g) || (S.guilds[0] && S.guilds[0].id) || null,
@@ -39,7 +39,10 @@
           <div class="cv-hear">${I('headphones')}<span>Entendre chez moi</span><span data-hear></span></div>
         </div></div>`);
       const grid = h(`<div class="grid g2">
-        <div class="card"><div class="card-h"><span class="card-ic">${I('layers')}</span><h2>Appli</h2></div><div class="cv-apps"></div></div>
+        <div class="cv-src">
+          <div class="card"><div class="card-h"><span class="card-ic pink">${I('radio')}</span><h2>Radio</h2></div><div class="cv-apps cv-radios"></div></div>
+          <div class="card"><div class="card-h"><span class="card-ic">${I('layers')}</span><h2>Appli</h2></div><div class="cv-apps cv-list"></div></div>
+        </div>
         <div class="card"><div class="card-h"><span class="card-ic blue">${I('voice')}</span><h2>Salon vocal</h2></div><div class="cv-guilds"></div><div class="list cv-rooms"></div></div></div>`);
       const me = h(`<div class="card cv-me">
         <button class="cv-logo" type="button" aria-label="Importer un logo"><span></span><i>${I('upload')}</i></button>
@@ -92,7 +95,8 @@
       }
 
       const icon = (key, name) => icons[key] ? `<img src="${icons[key]}" alt="">` : `<span class="ph">${esc(V.initials(name || '?'))}</span>`;
-      const appOf = key => apps.find(a => a.key === key) || (st.app && st.app.key === key ? st.app : null);
+      const isRadio = key => !!key && key.startsWith('radio:');
+      const appOf = key => apps.concat(radios).find(a => a.key === key) || (st.app && st.app.key === key ? st.app : null);
 
       function paint() {
         const app = appOf(sel.app), g = S.guilds.find(x => x.id === sel.g), room = (rooms || []).find(r => r.id === sel.channel);
@@ -102,10 +106,11 @@
         stage.classList.toggle('live', orb === 'online');
         $('.cv-app', stage).innerHTML = app ? icon(app.key, app.name) : I('layers');
         $('.cv-to', stage).innerHTML = g ? V.guildIcon(g) : I('voice');
-        $('h2', stage).textContent = app ? app.name : 'Choisis une appli';
+        $('h2', stage).textContent = app ? app.name : 'Choisis une source';
         $('p', stage).textContent = room ? `${room.name} · ${g.name}` : st.live && st.channelName ? `${st.channelName} · ${st.guildName}` : g ? g.name : '';
-        if (!drag) range.value = Math.round((st.volume == null ? 0.6 : st.volume) * 100);
+        if (!drag) range.value = Math.round((st.volumes ? st.volumes[isRadio(sel.app) ? 'radio' : 'app'] : 0.6) * 100);
         vol();
+        hear.parentNode.hidden = isRadio(sel.app);
         hear.classList.toggle('on', st.hear !== false);
         hear.setAttribute('aria-checked', st.hear !== false);
         paintMe();
@@ -132,22 +137,23 @@
       }
       function vol() { $('.cv-vol b', stage).textContent = range.value + ' %'; range.style.setProperty('--p', range.value / 1.5 + '%'); }
 
-      function paintApps() {
-        const box = $('.cv-apps', grid);
-        const list = apps.slice().sort((a, b) => (b.sound - a.sound) || a.name.localeCompare(b.name));
-        if (sel.app && !apps.some(a => a.key === sel.app) && st.app && st.app.key === sel.app) list.unshift({ key: st.app.key, name: st.app.name, off: true });
-        if (!list.length) { box.innerHTML = V.empty('layers', 'Aucune appli ouverte'); return; }
-        box.innerHTML = '';
-        list.forEach(a => {
-          const b = h(`<button class="cv-tile${a.off ? ' off' : ''}${a.playing ? ' playing' : ''}" type="button" data-k="${esc(a.key)}"><span class="cv-ic">${icon(a.key, a.name)}</span><span class="cv-n">${esc(a.name)}</span><span class="cv-eq"><i></i><i></i><i></i></span></button>`);
-          b.addEventListener('click', () => {
-            if (a.off) return;
-            const old = sel.app;
-            sel.app = a.key; paint();
-            if (st.live) act(null, () => call('convive.app', { key: a.key })).then(got).catch(() => { sel.app = old; paint(); });
-          });
-          box.appendChild(b);
+      function tile(a) {
+        const b = h(`<button class="cv-tile${a.off ? ' off' : ''}${a.playing ? ' playing' : ''}" type="button" data-k="${esc(a.key)}"><span class="cv-ic">${icon(a.key, a.name)}</span><span class="cv-n">${esc(a.name)}</span><span class="cv-eq"><i></i><i></i><i></i></span></button>`);
+        b.addEventListener('click', () => {
+          if (a.off) return;
+          const old = sel.app;
+          sel.app = a.key; paint();
+          if (st.live) act(null, () => call('convive.app', { key: a.key })).then(got).catch(() => { sel.app = old; paint(); });
         });
+        return b;
+      }
+      function paintApps() {
+        $('.cv-radios', grid).replaceChildren(...radios.map(tile));
+        const box = $('.cv-list', grid);
+        const list = apps.slice().sort((a, b) => (b.sound - a.sound) || a.name.localeCompare(b.name));
+        if (sel.app && !isRadio(sel.app) && !apps.some(a => a.key === sel.app) && st.app && st.app.key === sel.app) list.unshift({ key: st.app.key, name: st.app.name, off: true });
+        if (!list.length) { box.innerHTML = V.empty('layers', 'Aucune appli ouverte'); paint(); return; }
+        box.replaceChildren(...list.map(tile));
         paint();
       }
       function paintGuilds() {
@@ -200,7 +206,7 @@
       function open() {
         quiet(call('convive.open')).then(r => {
           if (!r || ctx.dead) return;
-          apps = r.apps; icons = Object.assign({}, r.icons);
+          apps = r.apps; radios = r.radios || []; icons = Object.assign({}, r.icons);
           got(r.state); paintApps();
         });
         loadRooms();
@@ -208,7 +214,7 @@
 
       range.addEventListener('input', () => { drag = true; vol(); send(); });
       range.addEventListener('change', () => { drag = false; });
-      const send = V.debounce(() => { quiet(call('convive.volume', { v: range.value / 100 })); }, 40);
+      const send = V.debounce(() => { quiet(call('convive.volume', { v: range.value / 100, radio: isRadio(sel.app) })); }, 40);
 
       ctx.on('convive', got);
       ctx.on('conviveApps', l => { apps = l; paintApps(); });
