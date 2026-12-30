@@ -5,7 +5,7 @@
   const P = window.Pages;
 
   const NAV_HOME = [
-    [null, [['home', 'home', 'Accueil'], ['bot', 'bot', 'Bot'], ['devices', 'phone', 'Appareils'], ['settings', 'sliders', 'Réglages']]],
+    [null, [['home', 'home', 'Accueil'], ['convive', 'headphones', 'Convive'], ['bot', 'bot', 'Bot'], ['devices', 'phone', 'Appareils'], ['settings', 'sliders', 'Réglages']]],
   ];
   const NAV_GUILD = [
     ['Serveur', [['overview', 'grid', 'Vue d’ensemble'], ['members', 'users', 'Membres'], ['tickets', 'ticket', 'Tickets', 'tickets'], ['moderation', 'shield', 'Modération']]],
@@ -66,6 +66,7 @@
         if (page === 'tickets' && g && g.openTickets) extra = `<span class="pill">${g.openTickets}</span>`;
         else if (mod && g) { const on = [].concat(mod).some(k => g.modules[k]); extra = `<span class="state${on ? ' on' : ''}"></span>`; }
         if (page === 'devices' && S.pair && S.pair.devices.some(d => d.online)) extra = `<span class="state on"></span>`;
+        if (page === 'convive' && S.convive && S.convive.live) extra = '<span class="state on"></span>';
         const b = h(`<button class="nav${S.page === page ? ' on' : ''}" type="button">${I(ic)}<span class="ell">${esc(label)}</span>${extra}</button>`);
         b.addEventListener('click', () => go(g ? g.id : null, page));
         nav.appendChild(b);
@@ -137,7 +138,7 @@
       case 'res': V.onRes(m); break;
       case 'state': {
         const d = m.data;
-        S.bot = d.bot; S.guilds = d.guilds; S.version = d.version; S.local = d.local; S.invite = d.invite; S.catalog = d.catalog || [];
+        S.bot = d.bot; S.guilds = d.guilds; S.version = d.version; S.local = d.local; S.invite = d.invite; S.catalog = d.catalog || []; S.convive = d.convive || null;
         S.online = true;
         if (!started) {
           started = true;
@@ -147,7 +148,7 @@
           shell(); reveal();
           go(!hp && last.g && S.guilds.some(g => g.id === last.g) ? last.g : null, !hp && last.page ? last.page : 'home');
         } else { rail(); side(); if (!ctx || ctx.dead || ($('.view .empty') && !$('.view .card'))) render(); }
-        V.emit('bot', S.bot); V.emit('guilds', S.guilds);
+        V.emit('bot', S.bot); V.emit('guilds', S.guilds); V.emit('hello');
         break;
       }
       case 'bot': {
@@ -181,6 +182,8 @@
         if (m.data.g === S.g) metaT = setTimeout(() => { if (S.g === m.data.g && V.activeForm && !V.activeForm.dirty() && !document.querySelector('.pop')) render(); }, 800);
         break;
       }
+      case 'convive': { const live = !!(S.convive && S.convive.live); S.convive = m.data; if (live !== m.data.live) side(); V.emit('convive', m.data); break; }
+      case 'conviveApps': case 'conviveIcon': case 'conviveLevel': case 'conviveRooms': V.emit(m.t, m.data); break;
       case 'pair': S.pair = m.data; V.emit('pair', m.data); if (S.page === 'devices' || !S.g) side(); break;
       default: break;
     }

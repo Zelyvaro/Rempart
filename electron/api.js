@@ -13,7 +13,7 @@ const CH = {
 const SECTIONS = ['general', 'welcome', 'autorole', 'verification', 'tickets', 'moderation', 'automod', 'logs', 'levels', 'roles', 'suggestions', 'giveaways', 'counters', 'fivem', 'commands', 'disabledCommands'];
 const LOCAL_ONLY = /^(bot\.token|pair\.|device\.(remove|rename)|import\.|app\.)/;
 
-function createApi({ bot, store, hub, host }) {
+function createApi({ bot, store, hub, host, convive }) {
   const H = () => hub();
   const actorOf = (ctx) => ({ app: true, id: null, name: ctx.local ? 'Rempart' : (ctx.deviceName || 'Rempart mobile') });
 
@@ -55,7 +55,7 @@ function createApi({ bot, store, hub, host }) {
   function guildList() { return bot.ready ? [...bot.client.guilds.cache.values()].sort((a, b) => a.name.localeCompare(b.name)).map(guildCard) : []; }
 
   async function snapshot(c) {
-    return { bot: bot.status(), guilds: guildList(), version: H().version, local: !!(c && c.local), invite: bot.inviteUrl(), catalog: bot.m.commands.CATALOG };
+    return { bot: bot.status(), guilds: guildList(), version: H().version, local: !!(c && c.local), invite: bot.inviteUrl(), catalog: bot.m.commands.CATALOG, convive: convive.state() };
   }
 
   function meta(g) {
@@ -194,7 +194,8 @@ function createApi({ bot, store, hub, host }) {
     if (section === 'tickets') later(bot.m.tickets.refreshPanels(g));
     if (section === 'verification') later(bot.m.welcome.refreshVerify(g));
     if (section === 'commands' || section === 'disabledCommands') await bot.m.commands.register(g);
-    if (section === 'general' && g.members.me && (g.members.me.nickname || '') !== cfg.general.nickname) later(g.members.me.setNickname(cfg.general.nickname || null));
+    if (section === 'general' && convive.profile.wears(g.id)) { convive.worn.nick = cfg.general.nickname || null; convive.save(); } // rendu à la sortie du vocal
+    else if (section === 'general' && g.members.me && (g.members.me.nickname || '') !== cfg.general.nickname) later(g.members.me.setNickname(cfg.general.nickname || null));
     bot.emit('guilds');
     return cfg;
   }
@@ -246,6 +247,19 @@ function createApi({ bot, store, hub, host }) {
     },
     'app.info': () => host.info(),
     'app.open': (a) => host.openPath(String(a.what || '')),
+
+    'convive.open': (a, ctx) => { ctx.client.convive = true; convive.watch(true); return { state: convive.state(), apps: convive.apps, icons: convive.icons }; },
+    'convive.close': (a, ctx) => { ctx.client.convive = false; H().emit('watchers'); return null; },
+    'convive.channels': (a) => convive.channels(guildOf(a)),
+    'convive.join': (a) => convive.join(a.g, a.channel, a.app),
+    'convive.leave': () => convive.leave(),
+    'convive.app': (a) => convive.setApp(a.key),
+    'convive.volume': (a) => convive.setVolume(a.v),
+    'convive.pause': (a) => convive.setPaused(a.on),
+    'convive.hear': (a) => convive.setHear(a.on),
+    'convive.controls': (a) => convive.setControls(a.on),
+    'convive.profile': (a) => convive.setProfile(a),
+    'convive.logo': () => convive.profile.dataUrl(),
 
     'guilds': () => guildList(),
     'guild.overview': (a) => overview(guildOf(a)),

@@ -1,0 +1,132 @@
+// Rempart — Convive dans la discussion du salon vocal : panneau (titre, pochette, boutons) et commandes des membres.
+'use strict';
+const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle: BS, EmbedBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, PermissionFlagsBits: P, escapeMarkdown } = require('discord.js');
+const spotify = require('./convive-spotify');
+
+const EPH = { flags: MessageFlags.Ephemeral };
+const EVERY = 2500; // écart minimal entre deux mises à jour du panneau
+const clean = s => escapeMarkdown(String(s || '')).slice(0, 200);
+const label = t => `**${clean(t.name)}**${t.artist ? ` · ${clean(t.artist)}` : ''}`;
+
+class Chat {
+  constructor(cv) { this.cv = cv; this.chain = Promise.resolve(); this.sent = null; this.last = 0; this.cache = new Map(); this.typing = new Map(); this.orderAt = 0; }
+
+  /* ───────── Panneau ───────── */
+  /** Salon où le panneau doit être : celui de la diffusion, sinon aucun. */
+  wanted() {
+    const cv = this.cv, had = cv.panel && cv.place && cv.panel.channel === cv.place.channel;
+    return cv.live && cv.controls && cv.place && (cv.voice === 'ready' || had) ? cv.place.channel : null;
+  }
+  sync(now) {
+    clearTimeout(this.t);
+    const go = () => { this.chain = this.chain.then(() => this.apply()).catch(e => this.cv.log('panneau : ' + e.message)); return this.chain; };
+    if (now || !this.wanted()) return go();
+    this.t = setTimeout(go, Math.max(700, this.last + EVERY - Date.now()));
+    return this.chain;
+  }
+  async apply() {
+    const cv = this.cv, want = this.wanted();
+    if (!cv.bot.ready) return;
+    if (cv.panel && cv.panel.channel !== want) await this.remove();
+    if (!want) return;
+    const g = cv.bot.guild(cv.place.g), c = g && g.channels.cache.get(want);
+    const p = c && c.permissionsFor(g.members.me);
+    if (!p || !p.has([P.ViewChannel, P.SendMessages, P.EmbedLinks])) return;
+    const { key, body } = this.payload(g);
+    if (cv.panel) {
+      if (key === this.sent) return;
+      this.last = Date.now();
+      try { await c.messages.edit(cv.panel.id, Object.assign({ attachments: [] }, body)); this.sent = key; return; } catch (e) {
+        if (e.code !== 10008) throw e;
+        cv.panel = null; // supprimé à la main : on le remet
+      }
+    }
+    this.last = Date.now();
+    const m = await c.send(body);
+    cv.panel = { g: g.id, channel: c.id, id: m.id }; cv.save();
+    this.sent = key;
+  }
+  async remove() {
+    const cv = this.cv, old = cv.panel, g = cv.bot.guild(old.g), c = g && g.channels.cache.get(old.channel);
+    if (c) { try { await c.messages.delete(old.id); } catch (e) { if (e.code !== 10008 && e.code !== 10003) throw e; } }
+    cv.panel = null; this.sent = null; cv.save();
+  }
+  payload(g) {
+    const cv = this.cv, m = cv.media, open = cv.source === 'live', on = open && m.has;
+    const e = new EmbedBuilder().setColor(cv.bot.color(g.id));
+    const state = !open ? 'Coupé' : cv.paused ? 'Diffusion en pause' : !on ? 'En direct' : m.playing ? 'En lecture' : 'En pause';
+    e.setAuthor({ name: `${cv.app.name} · ${state}` });
+    e.setTitle(clean(on && m.title ? m.title : open ? cv.app.name : `${cv.app.name} est fermée`) || '—');
+    if (on && m.artist) e.setDescription(clean(m.artist));
+    const art = on && m.cover && m.cover.title === m.title && m.cover.data ? m.cover.data : null;
+    const files = [];
+    if (art) { const jpg = art[0] === 0xFF; files.push(new AttachmentBuilder(art, { name: jpg ? 'pochette.jpg' : 'pochette.png' })); e.setThumbnail(`attachment://pochette.${jpg ? 'jpg' : 'png'}`); }
+    const b = (id, emoji, style) => new ButtonBuilder().setCustomId('vg:cv:' + id).setEmoji(emoji).setStyle(style || BS.Secondary).setDisabled(id === 'find' ? !open : !on);
+    const row = new ActionRowBuilder().addComponents(b('prev', '⏮️'), b('toggle', on && m.playing ? '⏸️' : '▶️', BS.Primary), b('next', '⏭️'));
+    if (cv.isSpotify()) row.addComponents(b('find', '🔎').setLabel('Chercher'));
+    return { key: JSON.stringify([e.toJSON(), row.toJSON(), art && art.length]), body: { embeds: [e], components: [row], files, allowedMentions: { parse: [] } } };
+  }
+
+  /* ───────── Membres ───────── */
+  refusal(i) {
+    const cv = this.cv;
+    if (!cv.live || !cv.controls || !cv.place || cv.place.g !== i.guildId) return 'Rien n’est diffusé en ce moment.';
+    const v = i.guild && i.guild.voiceStates.cache.get(i.user.id);
+    if (!v || v.channelId !== cv.place.channel) return `Rejoins <#${cv.place.channel}> pour piloter la musique.`;
+    if (cv.source !== 'live') return `${cv.app.name} est fermée.`;
+    return null;
+  }
+  /** Deux clics presque simultanés ne comptent qu'une fois. */
+  async order(a) {
+    if (Date.now() - this.orderAt < 400) return;
+    this.orderAt = Date.now();
+    await this.cv.control(a);
+  }
+  async guarded(i, fn) {
+    try { await fn(); } catch (e) {
+      if (!e.expected || e.detail) this.cv.log(`${i.customId || i.commandName} : ${e.detail || e.message}`);
+      const content = '❌ ' + (e.expected ? e.message : 'Ça n’a pas marché.');
+      await (i.deferred && !i.isMessageComponent() ? i.editReply({ content }) : i.deferred || i.replied ? i.followUp(Object.assign({ content }, EPH)) : i.reply(Object.assign({ content }, EPH))).catch(() => {});
+    }
+  }
+  component(i) {
+    const no = this.refusal(i), id = i.customId.split(':')[2];
+    if (no) return i.reply(Object.assign({ content: no }, EPH));
+    if (i.isModalSubmit()) return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.fields.getTextInputValue('titre')); });
+    if (id === 'find') {
+      const input = new TextInputBuilder().setCustomId('titre').setLabel('Titre ou artiste').setStyle(TextInputStyle.Short).setMinLength(2).setMaxLength(100).setRequired(true);
+      return i.showModal(new ModalBuilder().setCustomId('vg:cv:find').setTitle('Lancer une musique').addComponents(new ActionRowBuilder().addComponents(input)));
+    }
+    if (!['prev', 'toggle', 'next'].includes(id)) return undefined;
+    return this.guarded(i, async () => { await i.deferUpdate(); await this.order(id); });
+  }
+  command(i, name) {
+    const no = this.refusal(i);
+    if (no) return i.reply(Object.assign({ content: no }, EPH));
+    if (name === 'jouer') return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.options.getString('titre'), i.options.getBoolean('ensuite')); });
+    const [a, text] = { pause: ['toggle', this.cv.media.playing ? '⏸️ En pause.' : '▶️ C’est reparti.'], suivant: ['next', '⏭️ Titre suivant.'], precedent: ['prev', '⏮️ Titre précédent.'] }[name];
+    return this.guarded(i, async () => { await i.deferReply(EPH); await this.order(a); await i.editReply(text); });
+  }
+  async request(i, text, later) {
+    const uri = spotify.uriOf(text), known = uri && this.cache.get(uri);
+    const t = await this.cv.request(text, !!later);
+    await i.editReply({ content: `${later ? '➕' : '▶️'} ${label(known || t)}`, allowedMentions: { parse: [] } });
+  }
+  async autocomplete(i) {
+    const q = String(i.options.getFocused() || '').trim();
+    let list = [];
+    if (q.length >= 2 && !spotify.uriOf(q) && !this.refusal(i) && this.cv.isSpotify()) {
+      // On attend la fin de la frappe : une seule recherche par pause.
+      this.typing.set(i.user.id, i.id);
+      await new Promise(r => setTimeout(r, 300));
+      if (this.typing.get(i.user.id) !== i.id) return i.respond([]).catch(() => {});
+      this.typing.delete(i.user.id);
+      list = await spotify.search(q, 8).catch(() => []);
+      if (this.cache.size > 500) this.cache.clear();
+      for (const t of list) this.cache.set(t.uri, t);
+    }
+    return i.respond(list.map(t => ({ name: `${t.name} · ${t.artist}`.slice(0, 100), value: t.uri }))).catch(() => {});
+  }
+}
+
+module.exports = { Chat };

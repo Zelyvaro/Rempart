@@ -154,7 +154,7 @@ class Bot extends EventEmitter {
     client.on(Events.MessageUpdate, safe('messageUpdate', (a, b) => this.m.logs.messageUpdate(a, b)));
     client.on(Events.GuildBanAdd, safe('banAdd', b => this.m.logs.ban(b, true)));
     client.on(Events.GuildBanRemove, safe('banRemove', b => this.m.logs.ban(b, false)));
-    client.on(Events.VoiceStateUpdate, safe('voice', (a, b) => this.m.logs.voice(a, b)));
+    client.on(Events.VoiceStateUpdate, safe('voice', (a, b) => { this.emit('voiceState', a, b); return this.m.logs.voice(a, b); }));
     client.on(Events.ChannelCreate, safe('channelCreate', c => this.m.logs.channel(c, 'create')));
     client.on(Events.ChannelDelete, safe('channelDelete', c => { this.m.tickets.channelDeleted(c); return this.m.logs.channel(c, 'delete'); }));
     client.on(Events.GuildRoleCreate, safe('roleCreate', r => this.m.logs.role(r, 'create')));
@@ -246,6 +246,7 @@ class Bot extends EventEmitter {
       case 'rate': return this.m.tickets.rate(i);
       case 'role': case 'rolesel': return this.m.roles.component(i);
       case 'gw': case 'sg': case 'poll': return this.m.community.component(i);
+      case 'cv': return this.convive ? this.convive.chat.component(i) : undefined;
       case 'cmd': return this.m.commands.component(i);
       default: return undefined;
     }

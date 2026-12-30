@@ -63,6 +63,12 @@ function builtins() {
       .addStringOption(o => o.setName('message').setDescription('Texte (\\n pour un saut de ligne)').setRequired(true))
       .addChannelOption(o => o.setName('salon').setDescription('Salon').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement))
       .addRoleOption(o => o.setName('mention').setDescription('Rôle à mentionner')) },
+    { cat: 'Musique', b: S().setName('jouer').setDescription('Lancer une musique dans le vocal')
+      .addStringOption(o => o.setName('titre').setDescription('Titre, artiste ou lien Spotify').setRequired(true).setMaxLength(200).setAutocomplete(true))
+      .addBooleanOption(o => o.setName('ensuite').setDescription('Après le titre en cours')) },
+    { cat: 'Musique', b: S().setName('pause').setDescription('Mettre la musique en pause ou la reprendre') },
+    { cat: 'Musique', b: S().setName('suivant').setDescription('Titre suivant') },
+    { cat: 'Musique', b: S().setName('precedent').setDescription('Titre précédent') },
     { cat: 'FiveM', b: S().setName('fivem').setDescription('Statut du serveur FiveM') },
   ];
 }
@@ -246,6 +252,7 @@ module.exports = (bot) => {
         return i.editReply({ embeds: [new EmbedBuilder().setColor(s.online ? 0x22C55E : 0xEF4444).setTitle(f.title || s.name || 'Serveur FiveM')
           .setDescription(s.online ? `🟢 En ligne · **${s.players.length}${s.max ? ' / ' + s.max : ''}** joueurs${f.connect ? '\n`' + f.connect + '`' : ''}` : '🔴 Hors ligne')] });
       }
+      case 'jouer': case 'pause': case 'suivant': case 'precedent': return bot.convive ? bot.convive.chat.command(i, name) : reply(i, 'Rien n’est diffusé en ce moment.');
       default: return reply(i, 'Commande inconnue.');
     }
   }
@@ -274,7 +281,7 @@ module.exports = (bot) => {
     return undefined;
   }
 
-  async function autocomplete(i) { return i.respond([]).catch(() => {}); }
+  async function autocomplete(i) { return i.commandName === 'jouer' && bot.convive ? bot.convive.chat.autocomplete(i) : i.respond([]).catch(() => {}); }
   async function component() { return undefined; }
 
   return { register, run, autocomplete, component, CATALOG };

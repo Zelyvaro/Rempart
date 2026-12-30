@@ -18,6 +18,19 @@ Bot Discord multi-serveurs + application de gestion (Windows / Android / web). S
 - `installer/` : installateur WPF net48 (payload zip + "VIGILPK1"), clé Run HKCU « Rempart ».
 - `android/` : Capacitor (http + cleartext), plugin `VigilNativePlugin`.
 
+## Convive (son d'une appli dans un salon vocal, depuis la 1.1.0)
+- Choix de l'utilisateur (2026-12-30) : une fonction de Rempart, pas un bot séparé. C'est donc Rempart qui apparaît dans le vocal.
+- `engine/` = `RempartAudio.exe` (C# net48, `npm run engine`, embarqué dans `resources/engine`) : liste des applis, capture d'un seul processus et de ses enfants (process loopback), mixage stéréo, limiteur. Trames binaires sur stdout, commandes JSON sur stdin, s'arrête quand stdin se ferme.
+- `electron/convive.js` = Opus (opusscript) + `@discordjs/voice` (DAVE via `@snazzah/davey`, obligatoire en vocal). Paquets envoyés au rythme de la capture avec `playOpusPacket`, sans AudioPlayer : pas de tampon qui prend du retard. Page `app/js/page-convive.js`, méthodes `convive.*`.
+- Le volume Windows d'une appli agit sur la capture, et la couper dans le mixeur coupe l'envoi. « Entendre chez moi » désactivé = volume Windows à 0,0001, compensé à l'envoi. L'ancien volume est noté dans `convive.json` (`owed`) avant d'être baissé, puis rendu, même après un plantage ou une réouverture de l'appli.
+- Sortie 7.1 (casque G432) : demander la capture en stéréo perd 14 dB, donc on capture au format de la sortie et on mixe nous-mêmes.
+- Jamais proposés : Discord, le bureau (explorer, Nacre), Rempart, et toute appli dont un processus enfant est Discord (écho).
+- `engine/Media.cs` = titre, pochette et télécommande par les sessions média de Windows, seulement pour l'appli diffusée (jamais les touches média globales).
+- `electron/convive-spotify.js` = `spotify_cli.exe`, l'outil officiel livré avec Spotify (vérifié en 1.314) : recherche, file, lecture, sans clé ni compte développeur. `/jouer` passe par la file puis « suivant », pour que la playlist reprenne après le titre ; sinon lecture directe.
+- `electron/convive-chat.js` = panneau (`panel` dans `convive.json`, supprimé à la sortie ou au démarrage suivant) et commandes. Il faut être dans le salon du bot. Discord refuse l'épinglage dans la discussion d'un vocal (« This message cannot be pinned in this channel », constaté le 2026-12-30).
+- `electron/convive-profile.js` = nom (« Zelytify » par défaut) et logo portés sur le serveur pendant la diffusion (`editMe`). L'ancien profil est noté dans `worn` et rendu à la sortie. Discord peut refuser des changements de photo trop fréquents : nouvel essai 10 min plus tard.
+- Tester sans Discord : `Convive` avec un faux bot, `target`, `blocked` et `connect` remplacés ; source sonore à amplitude 65 à 200 sur 32767 (inaudible).
+
 ## Règles
 - Chaque mise à jour = release GitHub : `release-notes/vX.Y.Z.md` puis `python scripts/release.py X.Y.Z`.
 - Clé Android `signing/vigil.p12` (alias vigil, mot de passe dans `signing/password.txt`) : ne jamais la régénérer ni la committer.

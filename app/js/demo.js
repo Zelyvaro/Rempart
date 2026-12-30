@@ -116,6 +116,16 @@
   const LEVELS = g => users.slice(0, 24).map((u, i) => { const xp = Math.round(42000 / (i + 1.4)); let lvl = 0, rest = xp; while (rest >= 5 * lvl * lvl + 50 * lvl + 100) { rest -= 5 * lvl * lvl + 50 * lvl + 100; lvl++; } return { user_id: u.id, xp, level: lvl, into: rest, need: 5 * lvl * lvl + 50 * lvl + 100, messages: Math.round(xp / 19), user: { id: u.id, name: u.name, avatar: u.avatar } }; });
   const SANCTIONS = g => Array.from({ length: 12 }, (_, i) => { const u = users[(i * 5 + 3) % users.length]; const k = ['warn', 'warn', 'timeout', 'kick', 'warn', 'ban'][i % 6]; return { id: 80 - i, guild_id: g, user_id: u.id, user_tag: u.user, mod_id: users[1].id, kind: k, reason: pick(['Spam dans #général', 'Irrespect envers un membre du staff', 'HRP en scène', 'Publicité pour un autre serveur', 'Insultes']), duration: k === 'timeout' ? 3600000 : null, created_at: now - i * 9 * H, active: i < 9 ? 1 : 0, user: { id: u.id, name: u.name, avatar: u.avatar }, mod: { id: users[1].id, name: users[1].name } }; });
 
+  const CVAPPS = [['spotify.exe', 'Spotify', '#1ED760', '#0B8F3C', 1, 1], ['chrome.exe', 'Google Chrome', '#FBBF24', '#EA4335', 1, 0], ['vlc.exe', 'VLC', '#FB923C', '#EA580C', 1, 0], ['ets2.exe', 'Euro Truck Simulator 2', '#60A5FA', '#1D4ED8', 1, 1], ['fortnite.exe', 'Fortnite', '#C084FC', '#7C3AED', 1, 0], ['notes.exe', 'Bloc-notes', '#94A3B8', '#475569', 0, 0]];
+  const CVICONS = Object.fromEntries(CVAPPS.map(a => [a[0], gicon(a[1][0], a[2], a[3])]));
+  CVAPPS.forEach((a, i) => { CVAPPS[i] = { key: a[0], name: a[1], sound: !!a[4], playing: !!a[5] }; });
+  const CV = { app: { key: 'spotify.exe', name: 'Spotify' }, place: { g: GUILDS[0].id, channel: chId(GUILDS[0].id, 'Salon vocal') }, guildName: GUILDS[0].name, channelName: 'Salon vocal', volume: 0.6, hear: true, paused: false, live: false, voice: 'off', source: 'none', muted: false, since: null, error: null };
+  const cvApp = key => { const a = CVAPPS.find(x => x.key === key); CV.app = { key: a.key, name: a.name }; };
+  const cvPush = () => { emitMsg({ t: 'convive', data: clone(CV) }); return CV; };
+  let cvT = null, CV_LOGO = null;
+  Object.assign(CV, { name: 'Zelytify', logoId: null, controls: true });
+  const cvWatch = on => { clearInterval(cvT); if (on) cvT = setInterval(() => { if (CV.live && !CV.paused) emitMsg({ t: 'conviveLevel', data: CV.volume * (0.35 + 0.5 * Math.abs(Math.sin(Date.now() / 400)) * Math.random()) }); }, 100); };
+
   const pending = h => new Promise(r => setTimeout(() => r(h), 120 + Math.random() * 180));
   const API = {
     'state': () => snapshot(),
@@ -126,6 +136,15 @@
     'import.detect': () => ({ found: false }),
     'app.info': () => ({ version: window.VIGIL_VERSION, autostart: true, notify: true, port: 47900, hostname: 'PC-ALEX' }),
     'app.open': () => null,
+    'convive.open': () => { cvWatch(true); return { state: CV, apps: CVAPPS, icons: CVICONS }; },
+    'convive.close': () => { cvWatch(false); return null; },
+    'convive.channels': a => META[a.g].channels.filter(c => c.type === 'voice').map((c, i) => ({ id: c.id, name: c.name, limit: i ? 5 : 0, ok: true, users: users.slice(i * 4, i * 4 + 3 - i).map(u => ({ id: u.id, name: u.name, avatar: u.avatar })) })),
+    'convive.join': a => { if (a.app) cvApp(a.app); CV.place = { g: a.g, channel: a.channel }; CV.guildName = GUILDS.find(g => g.id === a.g).name; CV.channelName = META[a.g].channels.find(c => c.id === a.channel).name; CV.live = true; CV.voice = 'ready'; CV.source = 'live'; CV.since = Date.now(); return cvPush(); },
+    'convive.leave': () => { CV.live = false; CV.voice = 'off'; CV.source = 'none'; CV.paused = false; return cvPush(); },
+    'convive.app': a => { cvApp(a.key); return cvPush(); },
+    'convive.volume': a => { CV.volume = a.v; return CV; }, 'convive.pause': a => { CV.paused = !!a.on; return cvPush(); }, 'convive.hear': a => { CV.hear = !!a.on; return cvPush(); },
+    'convive.controls': a => { CV.controls = !!a.on; return cvPush(); }, 'convive.logo': () => CV_LOGO,
+    'convive.profile': a => { if (a.name !== undefined) CV.name = a.name.trim(); if (a.logo !== undefined) { CV_LOGO = a.logo; CV.logoId = a.logo ? String(Date.now()) : null; } return cvPush(); },
     'guilds': () => GUILDS,
     'guild.overview': a => { const g = GUILDS.find(x => x.id === a.g); const st = STATS(g); return { card: g, created: now - 600 * D, online: Math.round(g.members * 0.18), voice: Math.round(g.members * 0.02), channels: META[g.id].channels.length, roles: META[g.id].roles.length, stats: st, tickets: { open: g.openTickets, claimed: 0, closed: 139, total: 142, rating: 4.7, avgClose: 3 * H + 20 * 60000 }, sanctions7: 9, events: EVENTS[g.id].slice(0, 30), missing: g.admin ? [] : ['ManageRoles', 'BanMembers'], modules: g.modules }; },
     'guild.meta': a => META[a.g],
@@ -167,7 +186,7 @@
     ['ticket', 'Gérer le ticket', 'tickets'], ['rang', 'Ton niveau', 'levels'], ['classement', 'Classement', 'levels'],
     ['suggestion', 'Proposer une idée', 'community'], ['giveaway', 'Giveaways', 'community'], ['sondage', 'Créer un sondage', 'community'], ['annonce', 'Publier une annonce', 'tools'], ['fivem', 'Statut du serveur FiveM', 'tools'],
   ].map(([name, description, cat]) => ({ name, description, cat }));
-  function snapshot() { return { bot: BOT, guilds: GUILDS, version: window.VIGIL_VERSION, local: true, invite: 'https://discord.com/oauth2/authorize?client_id=1399999999999999999', catalog: CATALOG }; }
+  function snapshot() { return { bot: BOT, guilds: GUILDS, version: window.VIGIL_VERSION, local: true, invite: 'https://discord.com/oauth2/authorize?client_id=1399999999999999999', catalog: CATALOG, convive: clone(CV) }; }
   function pairInfo() { return { code: '482 913'.replace(' ', ''), port: 47900, ips: [{ ip: '192.168.1.42', name: 'Wi-Fi' }, { ip: '100.84.12.9', name: 'Tailscale', tailscale: true }], devices: [{ id: 'd1', name: 'Redmi Note 14', created: now - 6 * D, seen: now - 3 * 60000, online: true }, { id: 'd2', name: 'iPad du salon', created: now - 30 * D, seen: now - 2 * D, online: false }], qr: QR, url: 'http://192.168.1.42:47900/#p=482913' }; }
   const QR = (() => { let s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" shape-rendering="crispEdges"><rect width="29" height="29" fill="#fff"/>'; let r = 11; const f = (x, y) => { s += `<rect x="${x}" y="${y}" width="1" height="1" fill="#0d0a1c"/>`; }; const finder = (x, y) => { for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) if (i === 0 || j === 0 || i === 6 || j === 6 || (i > 1 && i < 5 && j > 1 && j < 5)) f(x + i, y + j); }; finder(1, 1); finder(21, 1); finder(1, 21); for (let y = 1; y < 28; y++) for (let x = 1; x < 28; x++) { if ((x < 9 && y < 9) || (x > 19 && y < 9) || (x < 9 && y > 19)) continue; r = (r * 48271) % 2147483647; if (r % 100 < 47) f(x, y); } return s + '</svg>'; })();
 

@@ -33,7 +33,9 @@ module.exports = (bot) => {
   async function memberUpdate(a, b) {
     if (a.partial) return;
     const g = b.guild;
-    if (a.nickname !== b.nickname) {
+    // Nom porté par le bot pendant une diffusion : pas un événement du serveur.
+    const own = b.id === bot.client.user.id && bot.convive && [a.nickname, b.nickname].includes(bot.convive.name);
+    if (a.nickname !== b.nickname && !own) {
       bot.event(g.id, 'member.nick', b.id, { before: a.nickname, after: b.nickname });
       await send(target(g, 'nickname'), E(0x3B82F6, '✏️ Pseudo modifié').setDescription(`${b}`).addFields({ name: 'Avant', value: a.nickname || '—', inline: true }, { name: 'Après', value: b.nickname || '—', inline: true }));
     }

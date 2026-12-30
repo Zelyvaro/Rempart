@@ -1,7 +1,7 @@
 {
   "name": "vigil",
   "productName": "Rempart",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "Rempart — le bot Discord qui veille sur tous tes serveurs : tickets, membres, modération, accueil, niveaux, rôles, journaux. Piloté depuis le PC et Android.",
   "author": "Zelyvaro",
   "license": "UNLICENSED",
@@ -12,12 +12,15 @@
   "scripts": {
     "version:sync": "node scripts/sync-version.js",
     "start": "npm run version:sync && electron .",
-    "dist:app": "npm run version:sync && electron-builder --win dir --publish never",
+    "engine": "dotnet build engine/RempartAudio.csproj -c Release -nologo -v q",
+    "dist:app": "npm run version:sync && npm run engine && electron-builder --win dir --publish never",
     "dist:win": "npm run dist:app && powershell -NoProfile -ExecutionPolicy Bypass -File installer/build.ps1",
     "android:sync": "npm run version:sync && npx cap sync android"
   },
   "dependencies": {
+    "@discordjs/voice": "0.19.2",
     "discord.js": "14.28.1",
+    "opusscript": "0.1.1",
     "qrcode": "1.5.4",
     "ws": "8.18.3"
   },
@@ -36,6 +39,7 @@
     "copyright": "© PrimeSyntax — Rempart",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["electron/**/*", "app/**/*", "build/icon.png", "build/tray*.png", "package.json", "!app/**/*.map"],
+    "extraResources": [{ "from": "engine/bin/Release/net48", "to": "engine", "filter": ["RempartAudio.exe", "RempartAudio.exe.config"] }],
     "asar": true,
     "electronLanguages": ["fr", "en-US"],
     "win": {

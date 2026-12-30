@@ -14,7 +14,7 @@ const REPO = 'Zelyvaro/Rempart';
 const VERSION = app.getVersion();
 const HIDDEN = process.argv.includes('--hidden');
 const TEST = !!process.env.VIGIL_DATA;
-let win = null, tray = null, bot = null, hub = null, api = null, store = null, quitting = false;
+let win = null, tray = null, bot = null, hub = null, api = null, store = null, convive = null, quitting = false;
 
 app.setAppUserModelId('com.primesyntax.vigil');
 if (process.env.VIGIL_DATA) app.setPath('userData', process.env.VIGIL_DATA);
@@ -164,11 +164,17 @@ function startCore() {
   const { Bot } = require('./bot');
   const { Hub } = require('./hub');
   const { createApi } = require('./api');
+  const { Convive } = require('./convive');
   store = new Store(path.join(app.getPath('userData'), 'data'));
   const s = readSettings();
   bot = new Bot(store, { presence: s.presence || undefined });
+  convive = new Convive({
+    bot, dataDir: app.getPath('userData'),
+    exe: app.isPackaged ? path.join(process.resourcesPath, 'engine', 'RempartAudio.exe') : path.join(__dirname, '..', 'engine', 'bin', 'Release', 'net48', 'RempartAudio.exe'),
+  });
+  bot.convive = convive; // boutons et commandes des membres
   api = createApi({
-    bot, store, hub: () => hub,
+    bot, store, convive, hub: () => hub,
     host: {
       saveToken,
       savePresence: p => { const x = readSettings(); x.presence = p; writeSettings(x); },
@@ -184,6 +190,19 @@ function startCore() {
   hub = new Hub({ appDir: APP_DIR, dataDir: app.getPath('userData'), version: VERSION, port: process.env.VIGIL_PORT, api });
   hub.on('log', m => log(m));
   hub.on('clients', () => updateTray());
+
+  // Convive → interfaces ouvertes sur sa page (l'état va à toutes : la barre latérale montre la diffusion)
+  const onPage = c => c.convive;
+  const watchers = () => { try { convive.watch([...hub.clients].some(onPage)); } catch (e) { log(e.message); } };
+  hub.on('clients', watchers);
+  hub.on('watchers', watchers);
+  convive.on('state', st => { hub.broadcast({ t: 'convive', data: st }); updateTray(); });
+  convive.on('apps', l => hub.broadcast({ t: 'conviveApps', data: l }, onPage));
+  convive.on('icon', i => hub.broadcast({ t: 'conviveIcon', data: i }, onPage));
+  convive.on('level', v => hub.broadcast({ t: 'conviveLevel', data: v }, onPage));
+  convive.on('rooms', r => hub.broadcast({ t: 'conviveRooms', data: r }, onPage));
+  convive.on('log', m => log(m));
+  convive.on('notice', toastConvive);
 
   // Bot → interfaces
   let gT = null;
@@ -240,6 +259,14 @@ function notify(ev) {
   n.show();
 }
 
+function toastConvive(n) {
+  if (!readSettings().notify || !Notification.isSupported() || TEST) return;
+  if (win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return;
+  const t = new Notification({ title: n.title, body: n.body, icon: path.join(APP_DIR, 'img', 'icon-192.png'), silent: true });
+  t.on('click', () => { showWindow(); if (win) win.webContents.send('vigil:goto', { g: null, page: 'convive' }); });
+  t.show();
+}
+
 /* ───────── Zone de notification ───────── */
 let trayKey = '';
 const STATE_LABEL = { online: 'En ligne', connecting: 'Connexion…', error: 'Erreur', stopped: 'Arrêté' };
@@ -252,7 +279,8 @@ function updateTray() {
   if (!tray || !bot) return;
   const st = bot.status();
   const remotes = hub ? hub.remotes() : 0;
-  const key = [st.state, st.guilds, remotes, st.user && st.user.tag].join('|');
+  const cv = convive ? convive.state() : {};
+  const key = [st.state, st.guilds, remotes, st.user && st.user.tag, cv.live, cv.paused, cv.app && cv.app.name, cv.channelName].join('|');
   if (key === trayKey) return;
   trayKey = key;
   tray.setImage(trayIcon(st.state));
@@ -265,6 +293,12 @@ function updateTray() {
     { label: on ? 'Arrêter le bot' : 'Démarrer le bot', enabled: on || st.hasToken, click: () => (on ? bot.stop() : bot.start()) },
     { label: 'Redémarrer le bot', enabled: st.hasToken, click: () => bot.start() },
     { label: 'Inviter le bot sur un serveur', enabled: st.state === 'online', click: () => { const u = bot.inviteUrl(); if (u) shell.openExternal(u); } },
+    ...(cv.live ? [
+      { type: 'separator' },
+      { label: `${cv.app.name} → ${cv.channelName || 'Vocal'}`, enabled: false },
+      { label: cv.paused ? 'Reprendre la diffusion' : 'Mettre en pause', click: () => { try { convive.setPaused(!cv.paused); } catch (e) { /* déjà arrêtée */ } } },
+      { label: 'Quitter le vocal', click: () => convive.leave() },
+    ] : []),
     { type: 'separator' },
     { label: 'Quitter Rempart', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -370,7 +404,7 @@ app.on('before-quit', e => {
   e.preventDefault();
   stopping = true;
   try { hub.stop(); } catch (er) { /* */ }
-  Promise.race([bot.stop(true), new Promise(r => setTimeout(r, 2500))]).finally(() => { try { store.close(); } catch (er) { /* */ } app.quit(); });
+  Promise.race([convive.close().then(() => bot.stop(true)), new Promise(r => setTimeout(r, 4500))]).finally(() => { try { store.close(); } catch (er) { /* */ } app.quit(); });
 });
 app.on('window-all-closed', () => { if (quitting) app.quit(); });
 // Une mise à jour téléchargée s'installe quand on quitte Rempart.
