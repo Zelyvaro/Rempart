@@ -24,6 +24,7 @@ function createApi({ bot, store, hub, host }) {
     return g;
   }
   const channelOf = (g, id) => { const c = g.channels.cache.get(String(id || '')); if (!c) throw fail('Salon introuvable.'); return c; };
+  const textOf = (g, id) => { const c = U.textChannel(g, id); if (!c) throw fail('Choisis un salon texte.'); return c; };
   const userName = (g, id) => {
     if (!id) return null;
     const m = g.members.cache.get(String(id));
@@ -251,6 +252,18 @@ function createApi({ bot, store, hub, host }) {
     'guild.meta': (a) => meta(guildOf(a)),
     'guild.leave': async (a) => { const g = guildOf(a); await g.leave(); return null; },
     'guild.lockdown': (a, ctx) => bot.m.moderation.lockdown(guildOf(a), !!a.on, `${a.on ? 'Confinement' : 'Fin du confinement'} demandé depuis ${actorOf(ctx).name}`),
+
+    'guild.audit': (a) => bot.m.structure.audit(guildOf(a)),
+    'guild.edit': (a, ctx) => bot.m.structure.editGuild(guildOf(a), a, actorOf(ctx)),
+    'channel.create': (a, ctx) => bot.m.structure.createChannel(guildOf(a), a, actorOf(ctx)),
+    'channel.edit': (a, ctx) => bot.m.structure.editChannel(guildOf(a), a, actorOf(ctx)),
+    'channel.delete': (a, ctx) => bot.m.structure.deleteChannel(guildOf(a), a, actorOf(ctx)),
+    'channel.messages': (a) => bot.m.structure.messages(guildOf(a), a),
+    'channel.purge': (a) => { const g = guildOf(a); const n = Math.floor(Number(a.count)); if (!(n >= 1 && n <= 100)) throw fail('Choisis entre 1 et 100 messages.'); return bot.m.moderation.purge(textOf(g, a.channel), n, a.user || null); },
+    'channel.lock': async (a) => { const g = guildOf(a); await bot.m.moderation.lock(textOf(g, a.channel), !!a.on, a.reason ? String(a.reason).slice(0, 300) : null); return null; },
+    'role.create': (a, ctx) => bot.m.structure.createRole(guildOf(a), a, actorOf(ctx)),
+    'role.edit': (a, ctx) => bot.m.structure.editRole(guildOf(a), a, actorOf(ctx)),
+    'role.delete': (a, ctx) => bot.m.structure.deleteRole(guildOf(a), a, actorOf(ctx)),
 
     'config.get': (a) => { guildOf(a); return store.config(a.g); },
     'config.patch': (a) => patch(guildOf(a), String(a.section), a.value),

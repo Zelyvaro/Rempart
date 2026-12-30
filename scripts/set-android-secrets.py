@@ -7,7 +7,7 @@ try:
 except ImportError:
     sys.exit("Installez d'abord pynacl : python -m pip install pynacl")
 
-REPO = 'PrimeSyntaxTiktok/VIGIL'
+REPO = 'Zelyvaro/Rempart'
 SIGNING = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'signing')
 
 cred = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n',

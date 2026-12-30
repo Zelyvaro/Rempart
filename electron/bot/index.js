@@ -4,7 +4,7 @@ const { EventEmitter } = require('events');
 const { Client, GatewayIntentBits, Partials, Events, ActivityType, PermissionFlagsBits, OAuth2Scopes } = require('discord.js');
 const util = require('./util');
 
-const MODULES = ['tickets', 'moderation', 'automod', 'welcome', 'logs', 'levels', 'roles', 'community', 'scheduler', 'commands'];
+const MODULES = ['tickets', 'moderation', 'automod', 'welcome', 'logs', 'levels', 'roles', 'community', 'scheduler', 'structure', 'commands'];
 
 const INTENT_SETS = [
   { name: 'complet', missing: [], list: ['Guilds', 'GuildMembers', 'GuildModeration', 'GuildMessages', 'MessageContent', 'GuildVoiceStates', 'GuildPresences', 'GuildMessageReactions', 'GuildInvites', 'DirectMessages'] },

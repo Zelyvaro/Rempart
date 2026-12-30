@@ -1,7 +1,7 @@
 /* Rempart — couche plateforme : Windows (Electron), Android (Capacitor) ou navigateur. */
 (function () {
   'use strict';
-  const REPO = 'PrimeSyntaxTiktok/VIGIL';
+  const REPO = 'Zelyvaro/Rempart';
   const cap = window.Capacitor;
   const isAndroid = !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
   const desktop = window.vigilDesktop || null;

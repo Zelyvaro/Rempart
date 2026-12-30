@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Première publication de Rempart sur GitHub (à lancer une seule fois, par toi) :
-  1. crée le dépôt public PrimeSyntaxTiktok/VIGIL s'il n'existe pas ;
+  1. crée le dépôt public Zelyvaro/Rempart s'il n'existe pas ;
   2. pousse la branche main ;
   3. copie la clé de signature Android (signing/) dans les secrets du dépôt ;
   4. active GitHub Pages (branche main, racine) pour la page web ;
@@ -14,7 +14,7 @@ try:
 except ImportError:
     sys.exit("Installe d'abord pynacl : python -m pip install pynacl")
 
-OWNER, NAME = 'PrimeSyntaxTiktok', 'VIGIL'
+OWNER, NAME = 'Zelyvaro', 'Rempart'
 REPO = f'{OWNER}/{NAME}'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(ROOT)

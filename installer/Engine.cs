@@ -261,7 +261,7 @@ namespace VigilSetup
                 k.SetValue("InstallLocation", dir);
                 k.SetValue("UninstallString", "\"" + un + "\" --uninstall");
                 k.SetValue("QuietUninstallString", "\"" + un + "\" --uninstall --silent");
-                k.SetValue("URLInfoAbout", "https://github.com/PrimeSyntaxTiktok/VIGIL");
+                k.SetValue("URLInfoAbout", "https://github.com/Zelyvaro/Rempart");
                 k.SetValue("EstimatedSize", (int)Math.Min(int.MaxValue, size), RegistryValueKind.DWord);
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

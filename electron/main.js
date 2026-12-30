@@ -10,7 +10,7 @@ const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const APP_DIR = path.join(__dirname, '..', 'app');
-const REPO = 'PrimeSyntaxTiktok/VIGIL';
+const REPO = 'Zelyvaro/Rempart';
 const VERSION = app.getVersion();
 const HIDDEN = process.argv.includes('--hidden');
 const TEST = !!process.env.VIGIL_DATA;
@@ -86,9 +86,11 @@ function cmp(a, b) {
   for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
   return 0;
 }
-function getJson(url) {
+function getJson(url, hops = 0) {
   return new Promise((resolve, reject) => {
     https.get(url, { headers: { 'User-Agent': 'Rempart-Desktop', Accept: 'application/vnd.github+json' } }, res => {
+      // Dépôt renommé : GitHub répond par une redirection.
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 5) { res.resume(); resolve(getJson(new URL(res.headers.location, url).toString(), hops + 1)); return; }
       if (res.statusCode !== 200) { res.resume(); reject(new Error('HTTP ' + res.statusCode)); return; }
       let body = '';
       res.setEncoding('utf8');

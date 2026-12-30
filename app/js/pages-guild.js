@@ -52,6 +52,13 @@
     'poll.new': ['poll', 'blue', () => 'Nouveau sondage'],
     'fivem.up': ['game', 'green', () => 'Serveur FiveM en ligne'],
     'fivem.down': ['game', 'red', () => 'Serveur FiveM hors ligne'],
+    'channel.create': ['hash', 'green', e => `Salon <b>${esc(e.data && e.data.name)}</b> créé`],
+    'channel.edit': ['hash', 'blue', e => `Salon <b>${esc(e.data && e.data.name)}</b> modifié`],
+    'channel.delete': ['hash', 'red', e => `Salon <b>${esc(e.data && e.data.name)}</b> supprimé`],
+    'role.create': ['tag', 'green', e => `Rôle <b>${esc(e.data && e.data.roleName)}</b> créé`],
+    'role.edit': ['tag', 'blue', e => `Rôle <b>${esc(e.data && e.data.roleName)}</b> modifié`],
+    'role.delete': ['tag', 'red', e => `Rôle <b>${esc(e.data && e.data.roleName)}</b> supprimé`],
+    'guild.edit': ['sliders', 'blue', () => 'Réglages du serveur modifiés'],
     'command': ['slash', '', e => `<b>${nm(e)}</b> a utilisé <span class="mono">/${esc(e.data && e.data.name)}</span>`],
     'bot.join': ['bot', 'brand', () => 'Rempart a rejoint le serveur'],
   };

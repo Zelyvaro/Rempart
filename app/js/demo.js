@@ -156,6 +156,9 @@
     'events.list': a => EVENTS[a.g].filter(e => (!a.kinds || a.kinds.includes(e.kind)) && (!a.before || e.id < a.before)).slice(0, a.limit || 60),
     'counter.create': a => CFG[a.g], 'counters.refresh': () => null,
     'fivem.test': () => ({ online: true, players: users.slice(0, 18), max: 64, name: 'ZELY RP | Serious RP' }), 'fivem.refresh': () => null,
+    'guild.audit': a => { const g = GUILDS.find(x => x.id === a.g); return { id: g.id, name: g.name, members: g.members, settings: {}, bot: META[a.g].me, channels: META[a.g].channels, roles: META[a.g].roles }; },
+    'guild.edit': () => ({}), 'channel.create': () => ({}), 'channel.edit': () => ({}), 'channel.delete': () => null, 'channel.messages': () => [], 'channel.purge': () => 0, 'channel.lock': () => null,
+    'role.create': () => ({}), 'role.edit': () => ({}), 'role.delete': () => null,
     'guild.lockdown': () => null, 'guild.leave': () => { throw new Error('Indisponible dans la démo.'); },
   };
   const CATALOG = [

@@ -1,1 +1,1 @@
-window.VIGIL_VERSION = '1.0.4';
+window.VIGIL_VERSION = '1.0.5';
