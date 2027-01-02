@@ -20,11 +20,14 @@ class Store {
     this.dir = dir;
     this.transcripts = path.join(dir, 'transcripts');
     fs.mkdirSync(this.transcripts, { recursive: true });
-    this.db = new DatabaseSync(path.join(dir, 'vigil.db'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
-    this.migrate();
+    this.open();
+  }
+  open() {
     this.cache = new Map();
     this.st = {};
+    this.db = new DatabaseSync(path.join(this.dir, 'vigil.db'));
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+    this.migrate();
   }
 
   migrate() {
@@ -290,6 +293,30 @@ class Store {
     }
     this.cache.delete(gid);
     return { config: !!b.config, tickets: counts.tickets || 0, sanctions: counts.sanctions || 0, levels: counts.levels || 0 };
+  }
+  /* ───────── Relais PC ↔ téléphone : toute la base d'un coup ───────── */
+  changes() { return this.get('SELECT total_changes() AS n').n; }
+  dump() {
+    const f = path.join(this.dir, 'relais.tmp');
+    fs.rmSync(f, { force: true });
+    this.run('VACUUM INTO ?', f);
+    try { return fs.readFileSync(f); } finally { fs.rmSync(f, { force: true }); }
+  }
+  /** Remplace la base par celle de l'autre appareil. L'ancienne est gardée à côté (vigil.avant-relais.db). */
+  replace(buf, files) {
+    const file = path.join(this.dir, 'vigil.db'), next = file + '.nouveau';
+    fs.writeFileSync(next, buf);
+    const t = new DatabaseSync(next);
+    try { if (t.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('Base reçue abîmée'); t.prepare('SELECT COUNT(*) FROM guilds').get(); } finally { t.close(); }
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    this.db.close();
+    try {
+      fs.copyFileSync(file, path.join(this.dir, 'vigil.avant-relais.db'));
+      for (const x of ['-wal', '-shm']) fs.rmSync(file + x, { force: true });
+      fs.renameSync(next, file);
+    } finally { this.open(); }
+    for (const [n, html] of Object.entries(files || {})) { try { fs.writeFileSync(path.join(this.transcripts, path.basename(n)), String(html)); } catch (e) { /* disque plein */ } }
+    for (const r of this.all('SELECT id, transcript FROM tickets WHERE transcript IS NOT NULL')) this.run('UPDATE tickets SET transcript = ? WHERE id = ?', path.join(this.transcripts, r.transcript.split(/[\\/]/).pop()), r.id);
   }
   close() { try { this.db.close(); } catch (e) { /* déjà fermée */ } }
 }

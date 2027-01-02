@@ -98,6 +98,22 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     return { where: 'Téléchargements' };
   }
+  /* ───────── Bot hébergé par ce téléphone ───────── */
+  const hostFns = new Set();
+  let hostInfo = { enabled: false, state: {} };
+  const host = isAndroid ? {
+    get info() { return hostInfo; },
+    get here() { return !!(hostInfo.enabled && hostInfo.state.port && ['hold', 'giving'].includes(hostInfo.state.mode)); },
+    on(fn) { hostFns.add(fn); return () => hostFns.delete(fn); },
+    set(i) { hostInfo = Object.assign({ state: {} }, i, { state: (i && i.state) || {} }); hostFns.forEach(fn => { try { fn(hostInfo); } catch (e) { console.error(e); } }); return hostInfo; },
+    async load() { try { return host.set(await native().hostInfo()); } catch (e) { return hostInfo; } },
+    async enable(cfg) { return host.set(await native().hostEnable({ config: JSON.stringify(cfg) })); },
+    async disable() { return host.set(await native().hostDisable()); },
+    battery: () => native().hostBattery(),
+    autostart: () => native().hostAutostart(),
+  } : null;
+  if (host) { try { native().addListener('host', i => host.set(i)); } catch (e) { /* ancienne appli */ } }
+
   function openExternal(url) {
     if (!/^https?:\/\//i.test(url)) return;
     if (desktop) { desktop.openExternal(url); return; }
@@ -113,6 +129,6 @@
     get state() { return state; },
     onUpdate(fn) { listeners.add(fn); fn(state); return () => listeners.delete(fn); },
     check, install, latestRelease, asset, cmp,
-    deviceName, localIps, keepAwake, openExternal, saveFile,
+    host, deviceName, localIps, keepAwake, openExternal, saveFile,
   };
 })();

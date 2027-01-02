@@ -16,6 +16,8 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Le moteur Node est un programme : il doit être déballé à l'installation
+    packagingOptions { jniLibs { useLegacyPackaging true; keepDebugSymbols += '**/*.so' } }
     signingConfigs {
         release {
             // Clé fournie par la CI (secrets GitHub) ou localement via variables d'environnement

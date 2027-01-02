@@ -1,6 +1,6 @@
 // Rempart — processus principal Electron (Windows) : fenêtre, zone de notification, bot Discord, hub local et mises à jour.
 'use strict';
-const { app, BrowserWindow, ipcMain, protocol, net, shell, Menu, Tray, nativeImage, nativeTheme, safeStorage, Notification, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, Menu, Tray, nativeImage, nativeTheme, safeStorage, Notification, dialog, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -73,6 +73,109 @@ function loadToken() {
     return safeStorage.decryptString(buf);
   } catch (e) { return ''; }
 }
+
+/* ───────── Relais : le téléphone prend le bot quand ce PC est éteint ───────── */
+const RELAY = () => path.join(app.getPath('userData'), 'relay.bin');
+function loadRelay() {
+  try {
+    const buf = fs.readFileSync(RELAY());
+    return JSON.parse(buf.slice(0, 6).toString() === 'plain:' ? buf.slice(6).toString('utf8') : safeStorage.decryptString(buf));
+  } catch (e) { return null; }
+}
+function saveRelay(r) {
+  if (!r) { fs.rmSync(RELAY(), { force: true }); return; }
+  const t = JSON.stringify(r);
+  fs.writeFileSync(RELAY(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t) : Buffer.from('plain:' + t, 'utf8'));
+}
+const API_URL = TEST ? process.env.VIGIL_API : undefined; // faux Discord des tests
+let offer = null;
+function startRelay(r, token) {
+  const { Relay } = require('./relay');
+  const { Depot } = require('./relay-discord');
+  bot.token = token;
+  const relay = new Relay({
+    id: r.id, role: 'pc', name: os.hostname(), key: Buffer.from(r.key, 'base64'), bot, store, dir: app.getPath('userData'),
+    depot: new Depot({ token, thread: r.thread, api: API_URL }),
+    extra: () => ({ presence: bot.presence }),
+    apply: x => { if (x.presence) { bot.setPresence(x.presence); const s = readSettings(); s.presence = bot.presence; writeSettings(s); } },
+    times: TEST && process.env.VIGIL_RELAY_TIMES ? JSON.parse(process.env.VIGIL_RELAY_TIMES) : undefined,
+  });
+  relay.device = r.device;
+  relay.on('log', m => log(m));
+  relay.on('ended', () => { saveRelay(null); bot.relay = null; bot.emit('status', bot.status()); aloneAgain(false, relay); });
+  bot.relay = relay;
+  relay.start();
+}
+function logsOf(g) {
+  const { ChannelType, PermissionFlagsBits: F } = require('discord.js');
+  const parent = g.channels.cache.get(bot.cfg(g.id).logs.channel);
+  const no = m => { const e = new Error(m); e.expected = true; throw e; };
+  if (!parent || parent.type !== ChannelType.GuildText) no('Choisis d’abord un salon de logs pour ce serveur.');
+  if (!parent.permissionsFor(g.members.me).has([F.ViewChannel, F.CreatePrivateThreads, F.SendMessagesInThreads, F.ManageThreads])) no(`Le bot ne peut pas créer de fil privé dans #${parent.name}.`);
+  return parent;
+}
+/** Relais coupé : sans le témoin, le téléphone a peut-être le bot, on lui laisse le temps de s'arrêter avant de relancer celui du PC. */
+function aloneAgain(held, r) {
+  setTimeout(() => { if (!bot.relay && !bot.ready && bot.state !== 'connecting' && !quitting) bot.start(); }, held ? 0 : r.T.fence + 5000);
+}
+const relayHost = {
+  /** Demande faite depuis le téléphone : la fenêtre du PC s'ouvre pour confirmer. */
+  ask(ctx) {
+    const no = m => { const e = new Error(m); e.expected = true; throw e; };
+    if (!ctx.device) no('Cette action se fait depuis le téléphone.');
+    if (bot.relay) no('Un téléphone prend déjà le relais.');
+    if (!bot.ready) no('Le bot est hors ligne.');
+    if (!TEST) showWindow();
+    for (const c of hub.clients) if (c.auth && c.local) c.send({ t: 'relayAsk', data: { device: ctx.device } });
+    log('relais : demandé par le téléphone');
+    return null;
+  },
+  /** Propose au téléphone de devenir le relais. Le clic sur ce PC vaut autorisation ; il reste à accepter sur le téléphone. */
+  async enable(device, guild) {
+    const fail = m => { const e = new Error(m); e.expected = true; return e; };
+    if (bot.relay) throw fail('Un téléphone prend déjà le relais.');
+    const c = [...hub.clients].find(x => x.device === device && x.auth);
+    if (!c) throw fail('Ouvre Rempart sur le téléphone, sur le même Wi-Fi que ce PC.');
+    logsOf(guild);
+    log('relais : proposé au téléphone');
+    const ecdh = crypto.createECDH('prime256v1');
+    offer = { device, guild: guild.id, ecdh, until: Date.now() + 120000 };
+    c.send({ t: 'relayOffer', data: { pub: ecdh.generateKeys('base64'), name: os.hostname() } });
+    return null;
+  },
+  async accept(ctx, a) {
+    const o = offer;
+    const fail = m => { const e = new Error(m); e.expected = true; return e; };
+    if (!o || !ctx.device || ctx.device !== o.device || Date.now() > o.until) throw fail('Demande expirée : recommence depuis le PC.');
+    offer = null;
+    if (a.refuse) { hub.broadcast({ t: 'relayRefused', data: {} }); return null; }
+    const g = bot.guild(o.guild), token = loadToken();
+    if (!g || !token) throw fail('Le bot est hors ligne.');
+    const { ChannelType } = require('discord.js');
+    const parent = logsOf(g);
+    const secret = crypto.hkdfSync('sha256', o.ecdh.computeSecret(Buffer.from(String(a.pub || ''), 'base64')), Buffer.alloc(0), 'rempart-relais', 32);
+    const th = await parent.threads.create({ name: 'relais-rempart', type: ChannelType.PrivateThread, invitable: false, autoArchiveDuration: 10080, reason: 'Rempart : relais PC et téléphone' });
+    const r = { id: 'pc-' + crypto.randomBytes(6).toString('hex'), key: crypto.randomBytes(32).toString('base64'), thread: th.id, device: o.device };
+    saveRelay(r);
+    startRelay(r, token);
+    const iv = crypto.randomBytes(12), ci = crypto.createCipheriv('aes-256-gcm', Buffer.from(secret), iv);
+    const data = Buffer.concat([ci.update(JSON.stringify({ id: 'tel-' + o.device, token, key: r.key, thread: r.thread })), ci.final(), ci.getAuthTag()]);
+    hub.pushPairInfo();
+    return { iv: iv.toString('base64'), data: data.toString('base64') };
+  },
+  async disable() {
+    const r = bot.relay;
+    if (!r) return null;
+    const held = !!r.mine;
+    bot.relay = null;
+    saveRelay(null);
+    await r.end().catch(e => log('relais : ' + e.message));
+    aloneAgain(held, r);
+    bot.emit('status', bot.status());
+    hub.pushPairInfo();
+    return null;
+  },
+};
 
 /* ───────── Mises à jour (installateur Rempart) ───────── */
 let upd = { status: 'idle' };
@@ -167,7 +270,7 @@ function startCore() {
   const { Convive } = require('./convive');
   store = new Store(path.join(app.getPath('userData'), 'data'));
   const s = readSettings();
-  bot = new Bot(store, { presence: s.presence || undefined });
+  bot = new Bot(store, { presence: s.presence || undefined, api: API_URL });
   convive = new Convive({
     bot, dataDir: app.getPath('userData'),
     exe: app.isPackaged ? path.join(process.resourcesPath, 'engine', 'RempartAudio.exe') : path.join(__dirname, '..', 'engine', 'bin', 'Release', 'net48', 'RempartAudio.exe'),
@@ -177,6 +280,8 @@ function startCore() {
     bot, store, convive, hub: () => hub,
     host: {
       saveToken,
+      relay: relayHost,
+      tokenChanged: () => { if (bot.relay) relayHost.disable(); }, // le téléphone a l'ancien token : à relier de nouveau
       savePresence: p => { const x = readSettings(); x.presence = p; writeSettings(x); },
       info,
       openPath: what => {
@@ -229,7 +334,9 @@ function startCore() {
   listen(0);
 
   const token = process.env.VIGIL_NOBOT ? '' : loadToken();
-  if (token) bot.start(token);
+  const relay = token && loadRelay();
+  if (relay) startRelay(relay, token);
+  else if (token) bot.start(token);
   else bot.setStatus('stopped', null);
 }
 const logFile = () => path.join(app.getPath('userData'), 'vigil.log');
@@ -290,7 +397,7 @@ function updateTray() {
     { label: 'Ouvrir Rempart', click: showWindow },
     { type: 'separator' },
     { label: `${st.user ? st.user.name : 'Bot'} · ${STATE_LABEL[st.state] || st.state}`, enabled: false },
-    { label: on ? 'Arrêter le bot' : 'Démarrer le bot', enabled: on || st.hasToken, click: () => (on ? bot.stop() : bot.start()) },
+    { label: on ? 'Arrêter le bot' : 'Démarrer le bot', enabled: on || st.hasToken, click: () => (on ? bot.userStop() : bot.userStart()) },
     { label: 'Redémarrer le bot', enabled: st.hasToken, click: () => bot.start() },
     { label: 'Inviter le bot sur un serveur', enabled: st.state === 'online', click: () => { const u = bot.inviteUrl(); if (u) shell.openExternal(u); } },
     ...(cv.live ? [
@@ -341,6 +448,8 @@ function createWindow(hidden) {
     e.preventDefault();
     win.hide();
   });
+  // Arrêt de Windows : on prévient le téléphone sans attendre (sinon il prend le relais après 3 minutes).
+  win.on('session-end', () => { if (bot && bot.relay) bot.relay.release(false, 4000); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
   win.webContents.on('before-input-event', (e, input) => {
@@ -394,6 +503,9 @@ app.whenReady().then(() => {
 
   createTray();
   createWindow(HIDDEN);
+  // Veille : le téléphone prend le bot, puis le rend au réveil.
+  powerMonitor.on('suspend', () => { if (bot.relay) { convive.leave(); bot.relay.release(false, 4000); } });
+  powerMonitor.on('resume', () => { if (bot.relay) bot.relay.start(); });
   if (app.isPackaged && !TEST) { setTimeout(() => checkUpdate(), 30000); setInterval(() => checkUpdate(), 4 * 60 * 60 * 1000); }
 });
 
@@ -404,7 +516,7 @@ app.on('before-quit', e => {
   e.preventDefault();
   stopping = true;
   try { hub.stop(); } catch (er) { /* */ }
-  Promise.race([convive.close().then(() => bot.stop(true)), new Promise(r => setTimeout(r, 4500))]).finally(() => { try { store.close(); } catch (er) { /* */ } app.quit(); });
+  Promise.race([convive.close().then(() => (bot.relay ? bot.relay.release(!!installUpdate.done, 8000) : null)).then(() => bot.stop(true)), new Promise(r => setTimeout(r, bot.relay ? 10000 : 4500))]).finally(() => { try { store.close(); } catch (er) { /* */ } app.quit(); });
 });
 app.on('window-all-closed', () => { if (quitting) app.quit(); });
 // Une mise à jour téléchargée s'installe quand on quitte Rempart.

@@ -80,12 +80,13 @@
         break;
       case 'paired':
         target.token = m.token; delete target.code;
-        if (!target.local) remember({ id: info.id, name: info.name, host: target.host, token: m.token });
+        if (!target.local && !target.phone) remember({ id: info.id, name: info.name, host: target.host, token: m.token });
+        emit('paired');
         break;
       case 'auth':
         if (m.ok) {
           retry = 0;
-          if (!target.local && target.token) remember({ id: info.id, name: info.name, host: target.host, token: target.token });
+          if (!target.local && !target.phone && target.token) remember({ id: info.id, name: info.name, host: target.host, token: target.token });
           setStatus('online', { local: !!m.local });
           emit('online', { local: !!m.local, info });
         } else if (target.code) {

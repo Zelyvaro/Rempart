@@ -20,6 +20,7 @@
     title: 'Convive',
     render(root, ctx) {
       root.classList.add('stack');
+      if (S.convive && S.convive.absent) { root.appendChild(h(V.empty('headphones', 'Convive', 'Disponible quand le PC est allumé.'))); return; }
       let st = S.convive || {}, apps = [], radios = [], icons = {}, rooms = null, drag = false;
       const sel = {
         app: st.app ? st.app.key : null,

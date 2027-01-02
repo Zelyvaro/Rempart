@@ -27,6 +27,9 @@ class Bot extends EventEmitter {
     this.startedAt = 0;
     this.presence = Object.assign({ status: 'online', type: 'watching', texts: ['{servers} serveurs', '{members} membres'], interval: 30 }, this.opts.presence || {});
     this.presenceIndex = 0;
+    this.relay = null;
+    this.pending = null;
+    this.runs = 0;
     this.m = {};
     for (const name of MODULES) this.m[name] = require('./' + name)(this);
     // Latence : Discord ne la mesure qu'au fil des battements de cœur, on la renvoie quand elle change.
@@ -63,6 +66,7 @@ class Bot extends EventEmitter {
       since: this.startedAt || null,
       hasToken: !!this.token,
       presence: this.presence,
+      relay: this.relay ? this.relay.state() : null,
     };
   }
 
@@ -71,17 +75,21 @@ class Bot extends EventEmitter {
     if (token) this.token = token;
     if (!this.token) { this.setStatus('stopped', 'Aucun token : colle le token de ton bot dans Rempart.'); return; }
     await this.stop(true);
+    const run = ++this.runs; // arrêté ou relancé entre-temps : cette connexion ne doit pas aboutir
     this.setStatus('connecting');
     for (let i = 0; i < INTENT_SETS.length; i++) {
       const set = INTENT_SETS[i];
-      const client = this.makeClient(set.list);
+      const client = this.pending = this.makeClient(set.list);
       try {
         await client.login(this.token);
+        if (run !== this.runs) { await client.destroy(); return; }
+        this.pending = null;
         this.client = client;
         this.missing = set.missing;
         return;
       } catch (e) {
         try { await client.destroy(); } catch (er) { /* déjà détruit */ }
+        if (run !== this.runs) return;
         const msg = String(e && (e.message || e.code) || e);
         if (/disallowed intents|4014/i.test(msg) && i < INTENT_SETS.length - 1) continue;
         if (/TokenInvalid|invalid token|401|An invalid token/i.test(msg)) { this.setStatus('error', 'Token refusé par Discord. Vérifie-le dans le portail développeur.'); return; }
@@ -97,11 +105,19 @@ class Bot extends EventEmitter {
     this.retryT = setTimeout(() => { if (this.state === 'error' && this.token) this.start(); }, 30000);
   }
 
+  /** Démarrer / arrêter depuis l'interface : avec le relais, l'autre appareil doit être prévenu. */
+  userStart(token) { if (token) this.token = token; return this.relay ? this.relay.userStart() : this.start(); }
+  userStop() { return this.relay ? this.relay.userStop() : this.stop(); }
+
   async stop(silent) {
+    this.runs++;
     clearTimeout(this.retryT);
     clearInterval(this.tickT);
     clearInterval(this.presenceT);
     clearInterval(this.slowT);
+    const p = this.pending;
+    this.pending = null;
+    if (p) { try { await p.destroy(); } catch (e) { /* connexion en cours */ } }
     const c = this.client;
     this.client = null;
     if (c) { try { await c.destroy(); } catch (e) { /* déjà fermé */ } }
@@ -110,6 +126,7 @@ class Bot extends EventEmitter {
 
   makeClient(intentNames) {
     const client = new Client({
+      rest: this.opts.api ? { api: this.opts.api } : undefined,
       intents: intentNames.map(n => GatewayIntentBits[n]),
       partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.User, Partials.Reaction],
       allowedMentions: { parse: ['users', 'roles'], repliedUser: false },
@@ -117,11 +134,15 @@ class Bot extends EventEmitter {
     const safe = (name, fn) => async (...a) => { try { await fn(...a); } catch (e) { this.emit('log', `${name} : ${e && e.stack || e}`); } };
 
     client.once(Events.ClientReady, safe('ready', async () => {
+      const gone = () => client !== this.client && client !== this.pending; // arrêté pendant la connexion
+      if (gone()) return;
       this.startedAt = Date.now();
       try { await client.application.fetch(); } catch (e) { /* facultatif */ }
+      if (gone()) return;
       this.setStatus('online');
       this.emit('log', `Connecté : ${client.user.tag} — ${client.guilds.cache.size} serveur(s)`);
       for (const g of client.guilds.cache.values()) await this.prepareGuild(g);
+      if (gone()) return;
       this.applyPresence();
       this.presenceT = setInterval(() => this.applyPresence(), Math.max(15, this.presence.interval || 30) * 1000);
       this.tickT = setInterval(() => this.tick(), 15000);

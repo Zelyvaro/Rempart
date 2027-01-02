@@ -17,7 +17,7 @@
     box.classList.remove('enter'); void box.offsetWidth;
     box.appendChild(h(`<div class="c-hero"><div class="lg">${window.Mark(50)}</div><h1>Rempart</h1><p>${Platform.hosted ? 'Le bot Discord qui veille sur tous tes serveurs.' : 'Pilote ton bot Discord depuis ton téléphone.'}</p></div>`));
     if (st.status === 'connecting' || st.status === 'pairing') {
-      box.appendChild(h(`<div class="card" style="text-align:center;padding:30px"><div class="loader" style="padding:0 0 14px"><i></i></div><b>${st.status === 'pairing' ? 'Appairage…' : 'Connexion au PC…'}</b><div class="muted small mono" style="margin-top:4px">${esc(st.host || '')}</div><button class="btn ghost sm" type="button" style="margin-top:16px">Annuler</button></div>`));
+      box.appendChild(h(`<div class="card" style="text-align:center;padding:30px"><div class="loader" style="padding:0 0 14px"><i></i></div><b>${st.status === 'pairing' ? 'Appairage…' : st.phone || /^127\./.test(st.host || '') ? 'Connexion au bot…' : 'Connexion au PC…'}</b><div class="muted small mono" style="margin-top:4px">${/^127\./.test(st.host || '') ? '' : esc(st.host || '')}</div><button class="btn ghost sm" type="button" style="margin-top:16px">Annuler</button></div>`));
       $('.card button', box).addEventListener('click', () => { Link.close(true); show({ status: 'choose' }); });
       V.stagger(box); return;
     }

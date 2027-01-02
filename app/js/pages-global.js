@@ -9,13 +9,16 @@
   function botHero(full) {
     const b = S.bot || {};
     const u = b.user;
+    const rl = b.relay || null;
+    const away = rl && b.state === 'stopped' && rl.holder && rl.holder.role !== rl.role ? rl.holder.name : null;
+    const pass = rl && ['taking', 'giving'].includes(rl.mode);
     const el = h(`<div class="hero">
       <div class="hero-in">
         <div class="big-av">${u && u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : `<div class="ph">${window.Mark(46)}</div>`}</div>
         <div style="min-width:0">
-          <div class="status-line"><span class="orb ${esc(b.state || 'stopped')}"></span>${esc(STATE[b.state] || 'Arrêté')}${b.state === 'online' && b.ping != null ? `<span class="muted">· ${b.ping} ms</span>` : ''}</div>
+          <div class="status-line"><span class="orb ${esc(pass ? 'connecting' : away ? 'online' : b.state || 'stopped')}"></span>${esc(pass ? 'Passage de main…' : away ? 'En ligne' : STATE[b.state] || 'Arrêté')}${b.state === 'online' && b.ping != null ? `<span class="muted">· ${b.ping} ms</span>` : ''}</div>
           <h2 style="margin-top:6px">${esc(u ? u.name : 'Rempart')}</h2>
-          <p>${b.state === 'online' ? `Connecté depuis ${esc(dur(Date.now() - b.since))} · ${num(b.guilds)} serveur${b.guilds > 1 ? 's' : ''} · ${num(b.members)} membres` : b.error ? esc(b.error) : b.hasToken ? 'Le bot est arrêté.' : 'Ajoute le token de ton bot pour le lancer.'}</p>
+          <p>${b.state === 'online' ? `Connecté depuis ${esc(dur(Date.now() - b.since))} · ${num(b.guilds)} serveur${b.guilds > 1 ? 's' : ''} · ${num(b.members)} membres` : away ? 'Le bot tourne sur ' + esc(away) + '.' : b.error ? esc(b.error) : rl && rl.error ? esc(rl.error) + '.' : b.hasToken ? 'Le bot est arrêté.' : 'Ajoute le token de ton bot pour le lancer.'}</p>
         </div>
         <div class="ha"></div>
       </div></div>`);
@@ -25,7 +28,7 @@
       inv.addEventListener('click', () => Platform.openExternal(S.invite));
       ha.appendChild(inv);
     }
-    if (b.hasToken) {
+    if (b.hasToken && !away && !pass) {
       const on = b.state === 'online' || b.state === 'connecting';
       const t = h(`<button class="btn ${on ? '' : 'primary'}" type="button">${I('power')}${on ? 'Arrêter' : 'Démarrer'}</button>`);
       t.addEventListener('click', () => act(t, () => call(on ? 'bot.stop' : 'bot.start')));
@@ -222,7 +225,7 @@
   P.devices = {
     title: 'Appareils',
     render(root, ctx) {
-      if (!S.local) { remoteDevice(root); return; }
+      if (!S.local) { remoteDevice(root, ctx); return; }
       const paint = (info) => {
         root.innerHTML = '';
         if (!info) { root.appendChild(V.loader()); return; }
@@ -239,6 +242,7 @@
           </div></div>`);
         $('[data-renew]', card).addEventListener('click', e => act(e.currentTarget, () => call('pair.renew')).then(paint).catch(() => {}));
         root.appendChild(card);
+        root.appendChild(relayCard(info));
         const list = h(`<div class="card"><div class="card-h"><span class="card-ic blue">${I('phone')}</span><div><h2>Appareils appairés</h2><div class="sub">${info.devices.length} appareil${info.devices.length > 1 ? 's' : ''}</div></div></div><div class="list divided"></div></div>`);
         const l = $('.list', list);
         if (!info.devices.length) l.appendChild(h(V.empty('phone', 'Aucun appareil', 'Scanne le QR code avec Rempart sur ton téléphone.')));
@@ -257,12 +261,116 @@
       paint(S.pair);
       if (!S.pair) V.quiet(call('pair.info')).then(i => { if (i) { S.pair = i; paint(i); } });
       ctx.on('pair', paint);
+      let was = relayKey();
+      ctx.on('bot', () => { const k = relayKey(); if (k !== was) { was = k; if (S.pair) paint(S.pair); } });
     },
   };
-  function remoteDevice(root) {
+  const relayKey = () => JSON.stringify((S.bot && S.bot.relay) || null);
+
+  /* ───────── Relais : un téléphone garde le bot en ligne quand le PC est éteint ───────── */
+  function relayCard(info) {
+    const r = S.bot && S.bot.relay;
+    const d = r && info.devices.find(x => x.id === info.relay);
+    const name = (d && d.name) || 'Ton téléphone';
+    const sub = !r ? 'Le bot s’arrête avec lui' : r.error ? esc(r.error) : r.holder && r.holder.role !== 'pc' ? `Le bot tourne sur ${esc(r.holder.name)}` : `${esc(name)} prend le relais`;
+    const el = h(`<div class="card"><div class="card-h" style="margin:0"><span class="card-ic green">${I('power')}</span><div><h2>Quand le PC est éteint</h2><div class="sub">${sub}</div></div>
+      <div class="r">${r ? `<span class="tag ok">Actif</span><button class="btn sm" type="button">Retirer</button>` : `<button class="btn primary sm" type="button">${I('phone')}Confier à un téléphone</button>`}</div></div></div>`);
+    $('button', el).addEventListener('click', async e => {
+      if (!r) { relayPick(info); return; }
+      if (await confirm('Retirer le relais ?', `<b>${esc(name)}</b> ne gardera plus le bot en ligne quand ce PC est éteint.`, 'Retirer', true)) act(e.target, () => call('relay.disable'), 'Relais retiré').catch(() => {});
+    });
+    return el;
+  }
+  P.relayAsk = async (d) => { const info = S.pair || await V.quiet(call('pair.info')); if (info) relayPick(info, d.device); };
+  function relayPick(info, want) {
+    const phones = info.devices.filter(d => (d.online || d.id === want) && !d.name.includes(' · '));
+    const guilds = S.guilds.slice().sort((a, b) => b.members - a.members);
+    if (!phones.length) { toast('Ouvre Rempart sur le téléphone, sur le même Wi-Fi que ce PC.', 'error'); return; }
+    if (!guilds.length) { toast('Le bot est hors ligne.', 'error'); return; }
+    const body = h(`<div class="stack">
+      <div class="field"><label>Téléphone</label><select class="select" data-d>${phones.map(d => `<option value="${esc(d.id)}"${d.id === want ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
+      <div class="field"><label>Serveur du fil privé</label><select class="select" data-g>${guilds.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select><span class="hint">Un fil privé « relais-rempart » est créé dans son salon de logs.</span></div>
+      <div class="err"></div></div>`);
+    const m = V.modal({ title: 'Confier le bot à un téléphone', icon: 'phone', body, foot: `<button class="btn primary block" type="button" data-y>${I('check')}Confier le bot</button>` });
+    const y = $('[data-y]', m.el);
+    y.addEventListener('click', async () => {
+      y.disabled = true; $('.err', body).textContent = '';
+      try { await call('relay.enable', { device: $('[data-d]', body).value, g: $('[data-g]', body).value }); } catch (e) { y.disabled = false; $('.err', body).textContent = e.message; return; }
+      y.innerHTML = '<span class="spin"></span>Accepte sur le téléphone…';
+    });
+    const done = (text, kind) => { m.close(); if (text) toast(text, kind); };
+    const t = setInterval(() => {
+      if (!document.body.contains(m.el)) { clearInterval(t); return; }
+      if (S.bot && S.bot.relay) { clearInterval(t); done('Le téléphone prend le relais', 'success'); }
+    }, 300);
+    const off = V.on && V.on('relayRefused', () => { clearInterval(t); done('Refusé sur le téléphone', 'error'); if (typeof off === 'function') off(); });
+  }
+
+  /** Sur le téléphone : le PC propose de lui confier le bot. */
+  let asked = 0;
+  /** Sur le téléphone : demander le relais ; il ne reste qu'à confirmer sur le PC. */
+  async function relayRequest() {
+    try { await call('relay.ask'); asked = Date.now(); toast('Confirme sur le PC', 'info'); } catch (e) { toast(e.message, 'error'); }
+  }
+  P.relayWant = async () => {
+    if (await confirm('Garder le bot en ligne ?', 'Ce téléphone le fait tourner dès que le PC est éteint, avec une notification permanente.', 'Activer')) relayRequest();
+  };
+  P.relayOffer = async (o) => {
+    if (!Platform.host) return;
+    const yes = Date.now() - asked < 180000 || await confirm('Garder le bot en ligne ?', `<b>${esc(o.name)}</b> te confie le bot : ce téléphone le fait tourner dès que le PC est éteint, avec une notification permanente.`, 'Accepter');
+    if (!yes) { V.quiet(call('relay.accept', { refuse: true })); return; }
+    const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))), raw = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), C = crypto.subtle, curve = { name: 'ECDH', namedCurve: 'P-256' };
+    try {
+      const pair = await C.generateKey(curve, false, ['deriveBits']);
+      const r = await call('relay.accept', { pub: b64(await C.exportKey('raw', pair.publicKey)) });
+      const bits = await C.deriveBits({ name: 'ECDH', public: await C.importKey('raw', raw(o.pub), curve, false, []) }, pair.privateKey, 256);
+      const k = await C.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode('rempart-relais') }, await C.importKey('raw', bits, 'HKDF', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      await Platform.host.enable(JSON.parse(new TextDecoder().decode(await C.decrypt({ name: 'AES-GCM', iv: raw(r.iv) }, k, raw(r.data)))));
+      toast('Ce téléphone prend le relais', 'success');
+      App.go(null, 'devices');
+    } catch (e) { toast(e.message || 'Impossible de relier ce téléphone', 'error'); }
+  };
+
+  const HOST = { hold: 'Le bot tourne ici', stopped: 'Bot arrêté', taking: 'Passage de main…', giving: 'Passage de main…', wait: 'En veille' };
+  function hostCard(ctx) {
+    const el = h('<div class="card"></div>');
+    let maker = '';
+    const paint = () => {
+      const i = Platform.host.info, s = i.state;
+      if (!i.enabled) {
+        const taken = S.bot && S.bot.relay;
+        el.innerHTML = `<div class="card-h" style="margin:0"><span class="card-ic green">${I('power')}</span><div><h2>Quand le PC est éteint</h2><div class="sub">${taken ? 'Un autre téléphone prend le relais' : 'Le bot s’arrête avec lui'}</div></div>${taken ? '' : '<div class="r"><button class="btn primary sm" type="button">Activer</button></div>'}</div>`;
+        const b = $('button', el);
+        if (b) b.addEventListener('click', relayRequest);
+        return;
+      }
+      const sub = s.error || (s.mode === 'wait' && s.holder ? `En veille · le bot tourne sur ${s.holder.name}` : HOST[s.mode] || 'Démarrage…');
+      el.innerHTML = `<div class="card-h"><span class="card-ic green">${I('bot')}</span><div><h2>Bot sur ce téléphone</h2><div class="sub">${esc(sub)}</div></div></div>
+        <div class="toggle-row"><div class="t"><b>Batterie sans restriction</b></div>${i.battery ? `<span class="tag ok">${I('check')}Autorisé</span>` : '<button class="btn primary sm" type="button" data-b>Autoriser</button>'}</div>
+        ${/xiaomi|redmi|poco/i.test(maker) ? '<div class="toggle-row"><div class="t"><b>Démarrage automatique</b></div><button class="btn sm" type="button" data-a>Ouvrir</button></div>' : ''}
+        <div class="toggle-row"><div class="t"><b>Relais du PC</b></div><button class="btn danger sm" type="button" data-x>Retirer</button></div>`;
+      const b = $('[data-b]', el), a = $('[data-a]', el);
+      if (b) b.addEventListener('click', () => Platform.host.battery());
+      if (a) a.addEventListener('click', () => Platform.host.autostart());
+      $('[data-x]', el).addEventListener('click', async () => {
+        if (!(await confirm('Retirer le relais ?', 'Le bot s’arrêtera avec le PC.', 'Retirer', true))) return;
+        if (!(Link.target && Link.target.phone)) await V.quiet(call('relay.leave'));
+        await Platform.host.disable();
+      });
+    };
+    Platform.deviceName().then(n => { maker = n; paint(); });
+    paint();
+    ctx.cleanup(Platform.host.on(paint));
+    ctx.on('bot', paint);
+    return el;
+  }
+  function remoteDevice(root, ctx) {
+    root.classList.add('stack');
+    if (Platform.host) { root.appendChild(hostCard(ctx)); Platform.host.load(); }
+    if (Link.target && Link.target.phone) { V.stagger(root); return; }
     const host = Link.target ? Link.target.host : '';
     const el = h(`<div class="card"><div class="card-h"><span class="card-ic">${I('monitor')}</span><div><h2>${esc((Link.info && Link.info.name) || 'PC')}</h2><div class="sub mono">${esc(host)}</div></div></div>
-      <p class="dim">Ce téléphone pilote Rempart sur ce PC. Le bot tourne sur le PC : il reste en ligne même quand l’appli du téléphone est fermée.</p>
+      <p class="dim">Ce téléphone pilote Rempart sur ce PC. Le bot reste en ligne même quand l’appli du téléphone est fermée.</p>
       <div class="row wrap"><button class="btn" type="button" data-sw>${I('refresh')}Changer de PC</button><button class="btn danger" type="button" data-fg>${I('logout')}Se déconnecter de ce PC</button></div></div>`);
     $('[data-sw]', el).addEventListener('click', () => { Link.close(); App.showConnect({ status: 'choose' }); });
     $('[data-fg]', el).addEventListener('click', async () => {

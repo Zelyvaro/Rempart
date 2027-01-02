@@ -17,6 +17,8 @@ android/app/release/
 android/local.properties
 android/capacitor-cordova-android-plugins/
 android/app/src/main/assets/public/
+android/app/src/main/assets/hote.zip
+android/app/src/main/jniLibs/
 android/app/src/main/assets/capacitor.config.json
 android/app/src/main/assets/capacitor.plugins.json
 android/app/src/main/res/xml/config.xml

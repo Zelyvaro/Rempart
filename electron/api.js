@@ -12,7 +12,7 @@ const CH = {
   [ChannelType.GuildAnnouncement]: 'announce', [ChannelType.GuildStageVoice]: 'stage', [ChannelType.GuildForum]: 'forum', [ChannelType.GuildMedia]: 'media',
 };
 const SECTIONS = ['general', 'welcome', 'autorole', 'verification', 'tickets', 'moderation', 'automod', 'logs', 'levels', 'roles', 'suggestions', 'giveaways', 'counters', 'fivem', 'commands', 'disabledCommands'];
-const LOCAL_ONLY = /^(bot\.token|pair\.|device\.(remove|rename)|import\.|app\.)/;
+const LOCAL_ONLY = /^(bot\.token|relay\.(enable|disable)|pair\.|device\.(remove|rename)|import\.|app\.)/;
 
 function createApi({ bot, store, hub, host, convive }) {
   const H = () => hub();
@@ -204,13 +204,14 @@ function createApi({ bot, store, hub, host, convive }) {
   /* ───────── Table des méthodes ───────── */
   const M = {
     'state': (a, ctx) => snapshot(ctx.client),
-    'bot.start': async () => { await bot.start(); return bot.status(); },
-    'bot.stop': async () => { await bot.stop(); return bot.status(); },
+    'bot.start': async () => { await bot.userStart(); return bot.status(); },
+    'bot.stop': async () => { await bot.userStop(); return bot.status(); },
     'bot.token': async (a) => {
       const t = String(a.token || '').trim();
       if (!/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(t)) throw fail('Ce token n’a pas le bon format.');
       host.saveToken(t);
-      bot.start(t);
+      if (host.tokenChanged) host.tokenChanged(t);
+      bot.userStart(t);
       return null;
     },
     'bot.presence': (a) => { const p = { status: a.status, type: a.type, texts: Array.isArray(a.texts) ? a.texts.map(x => String(x).slice(0, 128)).filter(Boolean).slice(0, 10) : undefined, interval: Number(a.interval) || 30 }; bot.setPresence(p); host.savePresence(bot.presence); return bot.status(); },
@@ -219,16 +220,16 @@ function createApi({ bot, store, hub, host, convive }) {
 
     'pair.info': () => H().pairInfo(),
     'pair.renew': () => { H().renewCode(); return H().pairInfo(); },
-    'device.remove': (a) => { H().removeDevice(String(a.id)); return null; },
+    'device.remove': async (a) => { if (bot.relay && bot.relay.device === String(a.id)) await host.relay.disable(); H().removeDevice(String(a.id)); return null; },
     'device.rename': (a) => { H().renameDevice(String(a.id), a.name); return null; },
-    'device.forget': (a, ctx) => { if (ctx.device) H().removeDevice(ctx.device); return null; },
+    'device.forget': async (a, ctx) => { if (ctx.device && bot.relay && bot.relay.device === ctx.device) await host.relay.disable(); if (ctx.device) H().removeDevice(ctx.device); return null; },
 
     'import.detect': (a) => migrate.detect(a.dir || migrate.DEFAULT_DIR),
     'import.run': async (a) => {
       const r = migrate.run(store, a.dir || migrate.DEFAULT_DIR, !!a.overwrite);
       let legacy = null;
       if (a.legacy) legacy = await migrate.disableLegacy(a.dir || migrate.DEFAULT_DIR);
-      if (r.token && (a.token !== false)) { host.saveToken(r.token); setTimeout(() => bot.start(r.token), legacy ? 2500 : 0); }
+      if (r.token && (a.token !== false)) { host.saveToken(r.token); setTimeout(() => bot.userStart(r.token), legacy ? 2500 : 0); }
       return Object.assign({ legacy, token: !!r.token }, r.summary);
     },
     'backup.export': (a) => {
@@ -246,6 +247,12 @@ function createApi({ bot, store, hub, host, convive }) {
       bot.emit('guildChanged', gid);
       return r;
     },
+    'relay.ask': (a, ctx) => host.relay.ask(ctx),
+    'relay.enable': (a) => host.relay.enable(String(a.device || ''), guildOf(a)),
+    'relay.accept': (a, ctx) => host.relay.accept(ctx, a),
+    'relay.disable': () => host.relay.disable(),
+    'relay.leave': (a, ctx) => (host.relay && bot.relay && ctx.device && ctx.device === bot.relay.device ? host.relay.disable() : null),
+
     'app.info': () => host.info(),
     'app.open': (a) => host.openPath(String(a.what || '')),
 
@@ -387,7 +394,8 @@ function createApi({ bot, store, hub, host, convive }) {
     return fn(a, ctx);
   }
 
-  return { call, snapshot, guildList, guildCard, transcriptFile };
+  const relayDevice = () => (bot.relay ? bot.relay.device || null : null);
+  return { call, relayDevice, snapshot, guildList, guildCard, transcriptFile };
 }
 
 module.exports = { createApi };

@@ -57,7 +57,7 @@
     if (!head) return;
     const g = V.guild();
     if (g) head.innerHTML = `<span class="gi">${V.guildIcon(g)}</span><div class="gn"><b>${esc(g.name)}</b><small>${V.num(g.members)} membres</small></div>`;
-    else head.innerHTML = `<span class="gi" style="background:linear-gradient(160deg,#1B1238,#0B0918);border:1px solid rgba(167,139,250,.25)">${window.Mark(22)}</span><div class="gn"><b>Rempart</b><small>${S.local ? 'Sur ce PC' : esc((Link.info && Link.info.name) || 'PC')}</small></div>`;
+    else head.innerHTML = `<span class="gi" style="background:linear-gradient(160deg,#1B1238,#0B0918);border:1px solid rgba(167,139,250,.25)">${window.Mark(22)}</span><div class="gn"><b>Rempart</b><small>${S.local ? 'Sur ce PC' : Link.target && Link.target.phone ? 'Sur ce téléphone' : esc((Link.info && Link.info.name) || 'PC')}</small></div>`;
     nav.innerHTML = '';
     (g ? NAV_GUILD : NAV_HOME).forEach(([sec, items]) => {
       if (sec) nav.appendChild(h(`<div class="nav-sec">${esc(sec)}</div>`));
@@ -137,7 +137,7 @@
     switch (m.t) {
       case 'res': V.onRes(m); break;
       case 'state': {
-        const d = m.data;
+        const d = m.data, absent = !!(S.convive && S.convive.absent);
         S.bot = d.bot; S.guilds = d.guilds; S.version = d.version; S.local = d.local; S.invite = d.invite; S.catalog = d.catalog || []; S.convive = d.convive || null;
         S.online = true;
         if (!started) {
@@ -147,7 +147,7 @@
           const hp = /#p=/.test(location.hash) || /#demo/.test(location.hash);
           shell(); reveal();
           go(!hp && last.g && S.guilds.some(g => g.id === last.g) ? last.g : null, !hp && last.page ? last.page : 'home');
-        } else { rail(); side(); if (!ctx || ctx.dead || ($('.view .empty') && !$('.view .card'))) render(); }
+        } else { rail(); side(); if (absent !== !!(S.convive && S.convive.absent) || !ctx || ctx.dead || ($('.view .empty') && !$('.view .card'))) render(); }
         V.emit('bot', S.bot); V.emit('guilds', S.guilds); V.emit('hello');
         break;
       }
@@ -184,6 +184,9 @@
       }
       case 'convive': { const live = !!(S.convive && S.convive.live); S.convive = m.data; if (live !== m.data.live) side(); V.emit('convive', m.data); break; }
       case 'conviveApps': case 'conviveIcon': case 'conviveLevel': case 'conviveRooms': V.emit(m.t, m.data); break;
+      case 'relayOffer': Pages.relayOffer(m.data); break;
+      case 'relayAsk': go(null, 'devices'); Pages.relayAsk(m.data); break;
+      case 'relayRefused': V.emit('relayRefused'); break;
       case 'pair': S.pair = m.data; V.emit('pair', m.data); if (S.page === 'devices' || !S.g) side(); break;
       default: break;
     }
@@ -204,7 +207,7 @@
   Link.on('status', st => {
     if (Demo.active) return;
     if (st.status === 'online') { S.online = true; offline(false); Connect.hide(); return; }
-    if (st.status === 'connecting' && started) { S.online = false; offline(true, S.local ? 'Reconnexion…' : 'Reconnexion au PC…'); return; }
+    if (st.status === 'connecting' && started) { S.online = false; offline(true, S.local || (Link.target && Link.target.phone) ? 'Reconnexion…' : 'Reconnexion au PC…'); return; }
     if (S.local) return;
     if (!started || ['needpair', 'error'].includes(st.status)) {
       reveal(); $('#app').hidden = started ? false : true;
@@ -214,6 +217,27 @@
     }
   });
   Link.on('lost', () => { S.online = false; for (const k of Object.keys(S.meta)) S.meta[k] = null; });
+
+  /* ───────── Bot hébergé par ce téléphone : l'appli suit celui des deux appareils qui le fait tourner ───────── */
+  function toPhone() { const s = Platform.host.info.state; Link.connect({ host: '127.0.0.1:' + s.port, token: s.token, phone: true }); }
+  function follow() {
+    if (Demo.active) return;
+    const t = Link.target, onPhone = !!(t && t.phone);
+    if (Platform.host.here) { if (!onPhone || t.host !== '127.0.0.1:' + Platform.host.info.state.port) toPhone(); return; }
+    if (!onPhone || (Platform.host.info.enabled && Platform.host.info.state.mode !== 'wait')) return;
+    const pc = Link.hosts().find(x => x.token);
+    if (pc) Link.connect({ host: pc.host, token: pc.token }); else { Link.close(true); window.App.showConnect({ status: 'choose' }); }
+  }
+  Link.on('lost', e => {
+    const i = Platform.host && Platform.host.info;
+    // PC injoignable et bot arrêté à la main : ce téléphone permet de le relancer.
+    if (i && i.enabled && i.state.port && i.state.mode === 'stopped' && e.retry >= 2 && !Link.target.phone) toPhone();
+  });
+
+  // Téléphone tout juste appairé, ou jamais sollicité : on lui propose de garder le bot en ligne.
+  let fresh = !!Platform.host && !localStorage.getItem('vigil.relay');
+  Link.on('paired', () => { fresh = !!Platform.host; });
+  V.on('hello', () => { if (fresh && S.bot && S.bot.state === 'online') { fresh = false; localStorage.setItem('vigil.relay', '1'); if (!S.bot.relay && !Platform.host.info.enabled) Pages.relayWant(); } });
 
   async function boot() {
     if (/#demo/.test(location.hash)) { startDemo(); return; }
@@ -239,7 +263,9 @@
       reveal(); Connect.show({ status: 'needpair', host: location.host }); return;
     }
     const saved = Link.hosts().filter(x => x.token);
+    if (Platform.host) { await Platform.host.load(); Platform.host.on(follow); }
     reveal();
+    if (Platform.host && Platform.host.here) { Connect.show({ status: 'connecting', phone: true }); toPhone(); Platform.check(false); return; }
     if (saved.length) {
       Connect.show({ status: 'connecting', host: saved[0].host });
       Link.connect({ host: saved[0].host, token: saved[0].token });
@@ -265,6 +291,9 @@
   window.App = { go, render: () => render(), badges, startDemo, showConnect: (st) => { started = false; $('#app').hidden = true; Connect.show(st); } };
 
   window.addEventListener('beforeunload', e => { if (V.activeForm && V.activeForm.dirty()) { e.preventDefault(); e.returnValue = ''; } });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && Platform.kind === 'android' && Link.status !== 'online' && Link.target && !Demo.active) Link.connect(Link.target); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Platform.host) Platform.host.load();
+    if (!document.hidden && Platform.kind === 'android' && Link.status !== 'online' && Link.target && !Demo.active) Link.connect(Link.target);
+  });
   boot();
 })();

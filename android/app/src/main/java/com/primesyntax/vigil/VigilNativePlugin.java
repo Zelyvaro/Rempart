@@ -66,6 +66,66 @@ public class VigilNativePlugin extends Plugin {
         });
     }
 
+    /* ───────── Bot hébergé par ce téléphone ───────── */
+
+    @Override
+    public void load() {
+        BotService.listener = st -> notifyListeners("host", hostState());
+        BotService.ensure(getContext());
+    }
+
+    private JSObject hostState() {
+        JSObject r = new JSObject();
+        r.put("enabled", BotConfig.enabled(getContext()));
+        r.put("state", BotService.state);
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
+        r.put("battery", pm.isIgnoringBatteryOptimizations(getContext().getPackageName()));
+        return r;
+    }
+
+    @PluginMethod
+    public void hostInfo(PluginCall call) { call.resolve(hostState()); }
+
+    @PluginMethod
+    public void hostEnable(PluginCall call) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(call.getString("config", ""));
+            for (String k : new String[] { "id", "token", "key", "thread" }) if (o.optString(k).isEmpty()) throw new Exception("Configuration incomplète");
+            BotConfig.save(getContext(), o);
+            if (Build.VERSION.SDK_INT >= 33) getActivity().requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 47);
+            BotService.ensure(getContext());
+            call.resolve(hostState());
+        } catch (Exception e) {
+            call.reject(e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void hostDisable(PluginCall call) {
+        BotService.disable(getContext());
+        call.resolve(hostState());
+    }
+
+    /** Sans cette autorisation, Android coupe le réseau du bot quand l'écran reste éteint. */
+    @PluginMethod
+    public void hostBattery(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getContext().getPackageName()));
+            getActivity().startActivity(i);
+        } catch (Exception e) { /* écran absent */ }
+        call.resolve();
+    }
+
+    /** Xiaomi : « Démarrage automatique », à activer à la main. */
+    @PluginMethod
+    public void hostAutostart(PluginCall call) {
+        Intent i = new Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity");
+        try { getActivity().startActivity(i); } catch (Exception e) {
+            getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getContext().getPackageName())));
+        }
+        call.resolve();
+    }
+
     /* ───────── Informations / mises à jour ───────── */
 
     @PluginMethod

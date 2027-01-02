@@ -29,7 +29,9 @@ class Hub extends EventEmitter {
     this.api = opts.api;
     this.cfg = this.load();
     this.port = Number(opts.port) || this.cfg.port || DEFAULT_PORT;
-    this.name = os.hostname();
+    this.bind = opts.bind || '0.0.0.0';
+    this.name = opts.name || os.hostname();
+    this.localName = opts.localName || null; // téléphone hôte : sa propre appli n'a pas les droits du PC
     this.localToken = uid(32);
     this.code = this.newCode();
     this.clients = new Set();
@@ -63,7 +65,7 @@ class Hub extends EventEmitter {
       const onOk = () => { this.server.off('error', onErr); this.server.on('error', e => this.emit('log', 'serveur : ' + e.message)); resolve(this.port); };
       this.server.once('error', onErr);
       this.server.once('listening', onOk);
-      this.server.listen(this.port, '0.0.0.0');
+      this.server.listen(this.port, this.bind);
     });
   }
   stop() {
@@ -91,8 +93,9 @@ class Hub extends EventEmitter {
     const url = `http://${best}:${this.port}/#p=${this.code}`;
     let qr = '';
     try { qr = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0d0a1c', light: '#ffffff' } }); } catch (e) { /* QR indisponible */ }
+    const relay = this.api && this.api.relayDevice ? this.api.relayDevice() : null;
     return {
-      code: this.code, url, qr, port: this.port, ips: ips.map(i => ({ ip: i.ip, name: i.name, tailscale: i.tailscale })),
+      relay, code: this.code, url, qr, port: this.port, ips: ips.map(i => ({ ip: i.ip, name: i.name, tailscale: i.tailscale })),
       devices: this.cfg.devices.map(d => ({ id: d.id, name: d.name, created: d.created, seen: d.seen, online: [...this.clients].some(c => c.device === d.id) })),
     };
   }
@@ -172,7 +175,7 @@ class Hub extends EventEmitter {
     if (m.t === 'auth') {
       const ok = this.checkToken(m.token, c.ip);
       if (!ok) { c.send({ t: 'auth', ok: false, error: 'unknown' }); return; }
-      if (ok.local) { c.local = true; this.authed(c); return; }
+      if (ok.local) { if (this.localName) c.deviceName = this.localName; else c.local = true; this.authed(c); return; }
       ok.device.seen = Date.now(); this.save();
       c.device = ok.device.id; c.deviceName = ok.device.name;
       this.authed(c);

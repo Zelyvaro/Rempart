@@ -46,3 +46,12 @@ Bot Discord multi-serveurs + application de gestion (Windows / Android / web). S
 - Tester avec une instance isolée : `VIGIL_DATA` (dossier temporaire), `VIGIL_PORT`, `VIGIL_NOBOT=1`, `VIGIL_SNAPSHOT=<png>` (+ `VIGIL_QUERY=#demo:0:tickets`, `VIGIL_EVAL=<js>`, `VIGIL_SIZE=1440x900`). Ne jamais lancer l'app installée.
 - La démo (`app/js/demo.js`) doit suivre toutes les méthodes de `electron/api.js`.
 - Après un changement de `electron/bot/defaults.js` : `npm run version:sync` (régénère `app/js/defaults.js`).
+
+## Bot sur le téléphone (1.4.0, pas encore publié)
+- But : le téléphone Android fait tourner le bot quand le PC est éteint. Jamais deux bots à la fois.
+- `electron/relay.js` : témoin (« lease ») écrit dans un fil privé Discord « relais-rempart » (salon de logs du serveur choisi), renouvelé chaque minute, pris par l'autre après 3 minutes de silence ou tout de suite si l'appareil le rend (fermeture, veille, arrêt de Windows). Le PC est prioritaire. Arrêt à la main = `off`, personne ne relance. Mise à jour = témoin gardé. Base + transcriptions envoyées dans le même fil, chiffrées (AES-256-GCM).
+- `electron/relay-discord.js` : lecture / écriture du fil en REST. `main.js` : `relayHost` (enable, accept, disable), fichier `relay.bin` chiffré. Le token part au téléphone chiffré par ECDH P-256, jamais dans le fil.
+- Android : `BotService` (service permanent) lance `libnode.so` avec `mobile/hote.js` ; configuration chiffrée par le Keystore et passée par stdin. `hote.zip` est fabriqué par `npm run android:host` (compris dans `android:sync`).
+- Moteur : `mobile/moteur-arm64.tar.xz`, tiré des paquets Termux par `scripts/moteur_android.py`, déballé dans `jniLibs` (ignoré par git). APK en arm64 seulement. Sans `--use-bundled-ca`, pas de HTTPS.
+- Pas de Convive ni de radios sur le téléphone (`mobile/convive-absent.js`).
+- Dans l'interface, `bot.start` / `bot.stop` passent par `userStart` / `userStop`, sinon l'autre appareil relance le bot.
