@@ -33,7 +33,12 @@ Bot Discord multi-serveurs + application de gestion (Windows / Android / web). S
 - Volume : `volumes.app` (retenu) et `volumes.radio`, remis à 5 % à chaque lancement d'une radio (demande de l'utilisateur, 2026-12-30 : trop fort dans Discord sinon). Il part avec la commande `start` / `radio`, jamais avant, pour ne pas faire hurler l'ancienne source.
 - NRJ n'envoie que des codes (« 5572 - 5572 ») : le vrai titre vient de `players.nrjaudio.fm/wr_api` (champ `sg`), rien ne s'affiche s'il se tait. Une pub passe à chaque connexion à NRJ, elle vient du flux. Le site nrj.fr est derrière Cloudflare, ne pas l'utiliser.
 - Pendant une radio, précédent / suivant changent de station, et le menu du panneau (`vg:cv:src`) ou `/radio` choisit la source ; la dernière appli (`last`) y reste proposée.
+- Discussion du vocal (demande du 2026-12-30) : **seul le panneau reste visible**. Aucune confirmation publique ; réponses aux commandes cachées puis supprimées (`silent`), refus et erreurs cachés, effacés après 8 s (`tell`). À la pose du panneau, `tidy` retire les confirmations laissées par la 1.2.0 et avant.
 - Tester sans Discord : `Convive` avec un faux bot, `target`, `blocked` et `connect` remplacés ; source sonore à amplitude 65 à 200 sur 32767 (inaudible).
+
+## Journaux (1.3.0)
+- `electron/bot/logs.js` : arrivées, départs, entrées / sorties / changements de vocal, avec nom en toutes lettres (auteur de l'embed), salon, date et heure (`<t:…:D>` à `<t:…:T>`). `voice.join|leave|move` vont aussi dans le journal de l'app, seulement si `logs.events.voice` est actif. Le bot lui-même n'est jamais noté.
+- Heure d'entrée gardée en mémoire seulement (`entered`), vidée à chaque nouvelle session Discord (`ShardReady`) : mieux vaut aucune durée qu'une fausse (PC en veille, bot relancé).
 
 ## Règles
 - Chaque mise à jour = release GitHub : `release-notes/vX.Y.Z.md` puis `python scripts/release.py X.Y.Z`.

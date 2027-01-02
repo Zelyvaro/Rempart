@@ -98,10 +98,10 @@ class Store {
     this.run('INSERT INTO events (guild_id, kind, user_id, data, created_at) VALUES (?, ?, ?, ?, ?)', String(gid), kind, userId ? String(userId) : null, data ? JSON.stringify(data) : null, now());
   }
   events(gid, limit = 60, before = 0, kinds = null) {
-    const rows = before
-      ? this.all('SELECT * FROM events WHERE guild_id = ? AND id < ? ORDER BY id DESC LIMIT ?', String(gid), before, Math.min(500, limit * (kinds ? 6 : 1)))
-      : this.all('SELECT * FROM events WHERE guild_id = ? ORDER BY id DESC LIMIT ?', String(gid), Math.min(500, limit * (kinds ? 6 : 1)));
-    return rows.filter(r => !kinds || kinds.includes(r.kind)).slice(0, limit).map(r => Object.assign(r, { data: r.data ? JSON.parse(r.data) : null }));
+    const list = kinds ? kinds.slice(0, 100).map(String) : [];
+    const rows = this.all(`SELECT * FROM events WHERE guild_id = ?${before ? ' AND id < ?' : ''}${list.length ? ` AND kind IN (${list.map(() => '?').join(',')})` : ''} ORDER BY id DESC LIMIT ?`,
+      String(gid), ...(before ? [before] : []), ...list, Math.min(500, limit));
+    return rows.map(r => Object.assign(r, { data: r.data ? JSON.parse(r.data) : null }));
   }
   bump(gid, field, n = 1) {
     if (!['joins', 'leaves', 'messages', 'tickets', 'sanctions', 'voice'].includes(field)) return;

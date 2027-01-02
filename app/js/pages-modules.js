@@ -551,13 +551,13 @@
   }
 
   /* ───────── Journaux ───────── */
-  const LOGS = [['messageDelete', 'Messages supprimés'], ['messageEdit', 'Messages modifiés'], ['memberJoin', 'Arrivées'], ['memberLeave', 'Départs'], ['memberRoles', 'Rôles des membres'], ['nickname', 'Pseudos'], ['ban', 'Bannissements'], ['moderation', 'Sanctions'], ['tickets', 'Tickets'], ['voice', 'Salons vocaux'], ['channels', 'Création et suppression de salons'], ['roles', 'Création et suppression de rôles'], ['invites', 'Invitations']];
+  const LOGS = [['messageDelete', 'Messages supprimés'], ['messageEdit', 'Messages modifiés'], ['memberJoin', 'Arrivées sur le serveur'], ['memberLeave', 'Départs du serveur'], ['memberRoles', 'Rôles des membres'], ['nickname', 'Pseudos'], ['ban', 'Bannissements'], ['moderation', 'Sanctions'], ['tickets', 'Tickets'], ['voice', 'Entrées et sorties des vocaux'], ['channels', 'Création et suppression de salons'], ['roles', 'Création et suppression de rôles'], ['invites', 'Invitations']];
   P.logs = {
     title: 'Journaux',
     render(root, ctx) { tabbed(root, ctx, [['f', 'activity', 'Activité', feed], ['c', 'sliders', 'Salon de logs', logSettings]]); },
   };
   async function feed(root, ctx) {
-    const groups = [['', 'Tout'], ['member', 'Membres'], ['mod', 'Modération'], ['ticket', 'Tickets'], ['automod', 'AutoMod'], ['message', 'Messages'], ['other', 'Autres']];
+    const groups = [['', 'Tout'], ['member', 'Membres'], ['voice', 'Vocal'], ['mod', 'Modération'], ['ticket', 'Tickets'], ['automod', 'AutoMod'], ['message', 'Messages'], ['other', 'Autres']];
     const seg = h('<div class="seg" style="margin-bottom:14px"></div>');
     let grp = '';
     groups.forEach(([k, l]) => { const b = h(`<button type="button" class="${k === '' ? 'on' : ''}">${l}</button>`); b.addEventListener('click', () => { $$('button', seg).forEach(x => x.classList.remove('on')); b.classList.add('on'); grp = k; load(true); }); seg.appendChild(b); });
@@ -566,14 +566,14 @@
     root.appendChild(card);
     const f = $('.feed', card);
     let before = 0;
-    const kinds = () => grp === '' ? null : grp === 'other' ? Object.keys(P.EV).filter(k => !/^(member|mod|ticket|automod|message)/.test(k)) : Object.keys(P.EV).filter(k => k.startsWith(grp));
+    const kinds = () => grp === '' ? null : grp === 'other' ? Object.keys(P.EV).filter(k => !/^(member|voice|mod|ticket|automod|message)/.test(k)) : Object.keys(P.EV).filter(k => k.startsWith(grp));
     async function load(reset, btn) {
       if (reset) { before = 0; f.innerHTML = ''; f.appendChild(V.loader()); }
       const p = call('events.list', { g: ctx.g, limit: 60, before, kinds: kinds() });
       const rows = await (btn ? act(btn, () => p) : p.catch(e => { toast(e.message, 'error'); return []; }));
       if (reset) f.innerHTML = '';
       if (!rows.length && reset) f.appendChild(h(V.empty('activity', 'Aucun événement')));
-      rows.forEach(e => { const el = P.evEl(e); el.querySelector('small').textContent = dateTime(e.created_at) + ' · ' + ago(e.created_at); if (e.user_id) { el.style.cursor = 'pointer'; el.addEventListener('click', () => P.profile(ctx.g, e.user_id)); } f.appendChild(el); });
+      rows.forEach(e => { const el = P.evEl(e); if (e.user_id) { el.style.cursor = 'pointer'; el.addEventListener('click', () => P.profile(ctx.g, e.user_id)); } f.appendChild(el); });
       if (rows.length) before = rows[rows.length - 1].id;
       $('[data-more]', card).hidden = rows.length < 60;
     }

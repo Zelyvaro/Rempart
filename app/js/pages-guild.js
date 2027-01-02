@@ -7,9 +7,14 @@
   /* ───────── Journal : description lisible de chaque événement ───────── */
   const nm = e => esc((e.who && e.who.name) || (e.data && (e.data.tag || e.data.name)) || 'Quelqu’un');
   const by = e => e.data && (e.data.byName || e.data.by) ? ` <span class="muted">par ${esc(e.data.byName || (e.data.by && /^\d+$/.test(e.data.by) ? 'un modérateur' : e.data.by))}</span>` : '';
+  const room = (e, k) => `<b>${esc((e.data && e.data[k + 'Name']) || 'un salon supprimé')}</b>`;
+  const stay = e => e.data && e.data.since ? ` <span class="muted">entré à ${esc(time(e.data.since))}, resté ${esc(dur(e.created_at - e.data.since))}</span>` : '';
   const EV = {
     'member.join': ['userPlus', 'green', e => `<b>${nm(e)}</b> a rejoint le serveur`],
     'member.leave': ['userMinus', 'red', e => `<b>${nm(e)}</b> est parti`],
+    'voice.join': ['voice', 'green', e => `<b>${nm(e)}</b> est entré dans ${room(e, 'to')}`],
+    'voice.leave': ['voice', 'red', e => `<b>${nm(e)}</b> est sorti de ${room(e, 'from')}${stay(e)}`],
+    'voice.move': ['voice', 'blue', e => `<b>${nm(e)}</b> est passé de ${room(e, 'from')} à ${room(e, 'to')}${stay(e)}`],
     'member.verify': ['shieldCheck', 'green', e => `<b>${nm(e)}</b> a accepté le règlement`],
     'member.boost': ['sparkle', 'brand', e => `<b>${nm(e)}</b> a boosté le serveur`],
     'member.nick': ['edit', '', e => `<b>${nm(e)}</b> a changé de pseudo`],
@@ -64,7 +69,7 @@
   };
   function evEl(e, fresh) {
     const d = EV[e.kind] || ['activity', '', () => esc(e.kind)];
-    return h(`<div class="ev${fresh ? ' new' : ''}"><span class="ic ${d[1]}">${I(d[0])}</span><div class="tx">${d[2](e)}<small>${esc(ago(e.created_at))}</small></div></div>`);
+    return h(`<div class="ev${fresh ? ' new' : ''}"><span class="ic ${d[1]}">${I(d[0])}</span><div class="tx">${d[2](e)}<small>${esc(dateTime(e.created_at))} · ${esc(ago(e.created_at))}</small></div></div>`);
   }
   P.evEl = evEl;
   P.EV = EV;

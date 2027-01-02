@@ -186,7 +186,7 @@ window.VIGIL_DEFAULTS = {
    "memberRoles": true,
    "nickname": true,
    "ban": true,
-   "voice": false,
+   "voice": true,
    "channels": true,
    "roles": true,
    "moderation": true,

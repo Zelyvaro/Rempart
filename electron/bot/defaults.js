@@ -103,7 +103,7 @@ function defaults() {
       channel: '',
       events: {
         messageDelete: true, messageEdit: true, memberJoin: true, memberLeave: true, memberRoles: true, nickname: true,
-        ban: true, voice: false, channels: true, roles: true, moderation: true, tickets: true, invites: false,
+        ban: true, voice: true, channels: true, roles: true, moderation: true, tickets: true, invites: false,
       },
       ignoreChannels: [],
     },

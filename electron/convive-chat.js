@@ -4,6 +4,7 @@ const { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle: BS, Emb
 const spotify = require('./convive-spotify');
 
 const EPH = { flags: MessageFlags.Ephemeral };
+const READ = 8000;  // un refus ou une erreur, visible du seul membre, s'efface après ce délai
 const EVERY = 2500; // écart minimal entre deux mises à jour du panneau
 const clean = s => escapeMarkdown(String(s || '')).slice(0, 200);
 const label = t => `**${clean(t.name)}**${t.artist ? ` · ${clean(t.artist)}` : ''}`;
@@ -45,6 +46,15 @@ class Chat {
     const m = await c.send(body);
     cv.panel = { g: g.id, channel: c.id, id: m.id }; cv.save();
     this.sent = key;
+    await this.tidy(c, m.id).catch(e => cv.log('ménage : ' + e.message));
+  }
+  /** Le panneau reste seul : les confirmations laissées par les versions d'avant sont retirées. Rien d'autre n'est touché. */
+  async tidy(c, keep) {
+    const me = this.cv.bot.client.user.id;
+    for (const m of (await c.messages.fetch({ limit: 100 })).values()) {
+      const ours = m.author.id === me && m.id !== keep && m.interactionMetadata && !m.embeds.length && /^(▶️|➕|📻|❌) /.test(m.content);
+      if (ours) await c.messages.delete(m.id).catch(e => { if (e.code !== 10008) throw e; });
+    }
   }
   async remove() {
     const cv = this.cv, old = cv.panel, g = cv.bot.guild(old.g), c = g && g.channels.cache.get(old.channel);
@@ -89,14 +99,26 @@ class Chat {
   async guarded(i, fn) {
     try { await fn(); } catch (e) {
       if (!e.expected || e.detail) this.cv.log(`${i.customId || i.commandName} : ${e.detail || e.message}`);
-      const content = '❌ ' + (e.expected ? e.message : 'Ça n’a pas marché.');
-      await (i.deferred && !i.isMessageComponent() ? i.editReply({ content }) : i.deferred || i.replied ? i.followUp(Object.assign({ content }, EPH)) : i.reply(Object.assign({ content }, EPH))).catch(() => {});
+      await this.tell(i, '❌ ' + (e.expected ? e.message : 'Ça n’a pas marché.'));
     }
   }
+  /** Mot adressé au seul membre, qui s'efface tout seul : la discussion du vocal ne garde que le panneau. */
+  async tell(i, content) {
+    const o = { content, allowedMentions: { parse: [] } };
+    try {
+      let id = '@original';
+      if (i.deferred && i.isChatInputCommand()) await i.editReply(o);
+      else if (i.deferred || i.replied) id = (await i.followUp(Object.assign(o, EPH))).id;
+      else await i.reply(Object.assign(o, EPH));
+      setTimeout(() => i.deleteReply(id).catch(() => {}), READ).unref();
+    } catch (e) { /* interaction expirée */ }
+  }
+  /** Commande : réponse cachée, retirée dès que c'est fait. Le panneau montre le résultat. */
+  silent(i, fn) { return this.guarded(i, async () => { await i.deferReply(EPH); await fn(); await i.deleteReply().catch(() => {}); }); }
   component(i) {
     const id = i.customId.split(':')[2], no = this.refusal(i, id === 'src' || (['prev', 'next'].includes(id) && !!this.cv.radio()));
-    if (no) return i.reply(Object.assign({ content: no }, EPH));
-    if (i.isModalSubmit()) return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.fields.getTextInputValue('titre')); });
+    if (no) return this.tell(i, no);
+    if (i.isModalSubmit()) return this.guarded(i, async () => { await i.deferUpdate(); await this.request(i, i.fields.getTextInputValue('titre')); });
     if (id === 'find') {
       const input = new TextInputBuilder().setCustomId('titre').setLabel('Titre ou artiste').setStyle(TextInputStyle.Short).setMinLength(2).setMaxLength(100).setRequired(true);
       return i.showModal(new ModalBuilder().setCustomId('vg:cv:find').setTitle('Lancer une musique').addComponents(new ActionRowBuilder().addComponents(input)));
@@ -107,16 +129,20 @@ class Chat {
   }
   command(i, name) {
     const no = this.refusal(i, name === 'radio');
-    if (no) return i.reply(Object.assign({ content: no }, EPH));
-    if (name === 'radio') return this.guarded(i, async () => { await i.deferReply(); this.cv.choose(i.options.getString('station')); await i.editReply({ content: `📻 **${clean(this.cv.app.name)}**`, allowedMentions: { parse: [] } }); });
-    if (name === 'jouer') return this.guarded(i, async () => { await i.deferReply(); await this.request(i, i.options.getString('titre'), i.options.getBoolean('ensuite')); });
-    const [a, text] = { pause: ['toggle', this.cv.playing() ? '⏸️ En pause.' : '▶️ C’est reparti.'], suivant: ['next', this.cv.radio() ? '⏭️ Radio suivante.' : '⏭️ Titre suivant.'], precedent: ['prev', this.cv.radio() ? '⏮️ Radio précédente.' : '⏮️ Titre précédent.'] }[name];
-    return this.guarded(i, async () => { await i.deferReply(EPH); await this.order(a); await i.editReply(text); });
+    if (no) return this.tell(i, no);
+    if (name === 'radio') return this.silent(i, () => this.cv.choose(i.options.getString('station')));
+    if (name === 'jouer') {
+      const text = i.options.getString('titre');
+      if (!i.options.getBoolean('ensuite')) return this.silent(i, () => this.request(i, text));
+      // Le panneau ne montre pas la suite : le membre voit son ajout quelques secondes.
+      return this.guarded(i, async () => { await i.deferReply(EPH); await this.tell(i, `➕ ${label(await this.request(i, text, true))}`); });
+    }
+    return this.silent(i, () => this.order({ pause: 'toggle', suivant: 'next', precedent: 'prev' }[name]));
   }
   async request(i, text, later) {
     const uri = spotify.uriOf(text), known = uri && this.cache.get(uri);
     const t = await this.cv.request(text, !!later);
-    await i.editReply({ content: `${later ? '➕' : '▶️'} ${label(known || t)}`, allowedMentions: { parse: [] } });
+    return known || t;
   }
   async autocomplete(i) {
     const q = String(i.options.getFocused() || '').trim();

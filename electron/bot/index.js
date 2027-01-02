@@ -133,7 +133,7 @@ class Bot extends EventEmitter {
     client.on(Events.ShardDisconnect, () => { if (this.client === client) this.setStatus('connecting'); });
     client.on(Events.ShardReconnecting, () => { if (this.client === client) this.setStatus('connecting'); });
     client.on(Events.ShardResume, () => { if (this.client === client) this.setStatus('online'); });
-    client.on(Events.ShardReady, () => { if (this.client === client && this.startedAt) this.setStatus('online'); });
+    client.on(Events.ShardReady, () => { this.m.logs.voiceReset(); if (this.client === client && this.startedAt) this.setStatus('online'); });
     client.on(Events.Error, e => this.emit('log', 'client : ' + e.message));
 
     client.on(Events.GuildCreate, safe('guildCreate', async g => {

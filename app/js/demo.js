@@ -69,13 +69,13 @@
     CFG[g.id] = c;
   });
 
-  const KINDS = ['member.join', 'member.join', 'member.verify', 'ticket.open', 'level.up', 'automod', 'member.leave', 'mod.warn', 'ticket.close', 'suggestion.new', 'command', 'member.boost', 'mod.timeout', 'giveaway.start'];
+  const KINDS = ['member.join', 'member.join', 'member.verify', 'ticket.open', 'level.up', 'automod', 'member.leave', 'mod.warn', 'ticket.close', 'suggestion.new', 'command', 'member.boost', 'mod.timeout', 'giveaway.start', 'voice.join', 'voice.leave', 'voice.move'];
   const EVENTS = {};
   GUILDS.forEach(g => {
     const list = [];
     for (let i = 0; i < 90; i++) {
       const u = pick(users), k = pick(KINDS);
-      const data = k === 'ticket.open' ? { number: 140 - i, type: 'support' } : k === 'level.up' ? { level: 3 + Math.floor(rnd() * 30) } : k === 'automod' ? { reason: pick(['Lien interdit', 'Mot interdit', 'Spam', 'Invitation Discord']) } : k === 'command' ? { name: pick(['rang', 'ip', 'ticket', 'classement', 'suggestion']) } : k === 'mod.warn' || k === 'mod.timeout' ? { reason: pick(['Spam', 'Irrespect', 'HRP en jeu', 'Pub']), byName: 'Rempart', duration: k === 'mod.timeout' ? 3600000 : null } : k === 'giveaway.start' ? { prize: 'Nitro 1 mois' } : null;
+      const data = k === 'ticket.open' ? { number: 140 - i, type: 'support' } : k === 'level.up' ? { level: 3 + Math.floor(rnd() * 30) } : k === 'automod' ? { reason: pick(['Lien interdit', 'Mot interdit', 'Spam', 'Invitation Discord']) } : k === 'command' ? { name: pick(['rang', 'ip', 'ticket', 'classement', 'suggestion']) } : k === 'mod.warn' || k === 'mod.timeout' ? { reason: pick(['Spam', 'Irrespect', 'HRP en jeu', 'Pub']), byName: 'Rempart', duration: k === 'mod.timeout' ? 3600000 : null } : k === 'giveaway.start' ? { prize: 'Nitro 1 mois' } : k.startsWith('voice') ? { fromName: 'Salon vocal', toName: k === 'voice.move' ? 'Réunion staff' : 'Salon vocal', since: k === 'voice.join' ? null : now - i * (37 * 60000) - 45 * 60000 } : null;
       list.push({ id: 1000 - i, kind: k, user_id: u.id, data, created_at: now - i * (37 * 60000) - Math.floor(rnd() * 600000), who: { id: u.id, name: u.name, avatar: u.avatar } });
     }
     EVENTS[g.id] = list;

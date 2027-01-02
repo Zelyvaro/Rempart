@@ -14,21 +14,30 @@ module.exports = (bot) => {
     if (!ch) return;
     await ch.send({ embeds: [embed.setTimestamp(new Date())], allowedMentions: { parse: [] } }).catch(() => {});
   }
+  // Date et heure en clair, à l'heure de celui qui lit.
+  const when = ms => `<t:${Math.floor(ms / 1000)}:D> à <t:${Math.floor(ms / 1000)}:T>`;
+  // Le nom est écrit en toutes lettres : une mention devient illisible une fois le membre parti.
+  const named = (e, member, user, id) => {
+    const name = member && member.displayName, tag = user && user.tag;
+    return e.setAuthor({ name: (name && tag && name !== tag ? `${name} (${tag})` : name || tag || id).slice(0, 256), iconURL: user && user.displayAvatarURL ? user.displayAvatarURL({ size: 64 }) : undefined });
+  };
   const E = (color, title) => new EmbedBuilder().setColor(color).setTitle(title);
   const cut = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '—');
 
   async function memberJoin(member) {
     const ch = target(member.guild, 'memberJoin');
     const age = Date.now() - member.user.createdTimestamp;
-    await send(ch, E(0x22C55E, '📥 Arrivée').setThumbnail(member.user.displayAvatarURL({ size: 64 }))
-      .setDescription(`${member} · ${member.user.tag}`)
-      .addFields({ name: 'Compte créé', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>${age < 7 * 864e5 ? ' ⚠️ récent' : ''}`, inline: true }, { name: 'Membres', value: String(member.guild.memberCount), inline: true }));
+    await send(ch, named(E(0x22C55E, '📥 Arrivée sur le serveur'), member, member.user, member.id)
+      .setDescription(`${member}`)
+      .addFields({ name: 'Arrivée', value: when(Date.now()) }, { name: 'Compte créé', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>${age < 7 * 864e5 ? ' ⚠️ récent' : ''}`, inline: true }, { name: 'Membres', value: String(member.guild.memberCount), inline: true }));
   }
   async function memberLeave(member) {
     const ch = target(member.guild, 'memberLeave');
     const roles = member.roles ? member.roles.cache.filter(r => r.id !== member.guild.id).map(r => r.toString()).join(' ') : '';
-    await send(ch, E(0x64748B, '📤 Départ').setDescription(`${member.user ? member.user.tag : member.id} (<@${member.id}>)`)
-      .addFields({ name: 'Rôles', value: cut(roles, 1000) }));
+    const at = Date.now(), since = member.joinedTimestamp;
+    await send(ch, named(E(0x64748B, '📤 Départ du serveur'), member, member.user, member.id).setDescription(`<@${member.id}>`)
+      .addFields(...(since ? [{ name: 'Arrivée', value: when(since) }] : []), { name: 'Départ', value: when(at) },
+        ...(since ? [{ name: 'Resté', value: U.human(at - since), inline: true }] : []), { name: 'Rôles', value: cut(roles, 1000), inline: true }));
   }
   async function memberUpdate(a, b) {
     if (a.partial) return;
@@ -82,16 +91,33 @@ module.exports = (bot) => {
     await send(target(g, 'ban'), E(on ? 0xB91C1C : 0x22C55E, on ? '🔨 Bannissement' : '🕊️ Débannissement').setDescription(`${b.user.tag} (<@${b.user.id}>)`)
       .addFields({ name: 'Par', value: by ? `<@${by.id}>` : '—', inline: true }, { name: 'Raison', value: cut(reason, 500), inline: true }));
   }
+  // Heure d'entrée de chaque membre dans son salon vocal actuel. Inconnue pour ceux qui y étaient avant le bot.
+  const entered = new Map();
+  /** Nouvelle session Discord : des entrées et sorties ont pu être manquées, les heures retenues ne valent plus rien. */
+  function voiceReset() { entered.clear(); }
   async function voice(a, b) {
     const g = b.guild;
     if (a.channelId === b.channelId) return;
     if (!a.channelId && b.channelId) bot.store.bump(g.id, 'voice');
+    const key = g.id + ':' + b.id, at = Date.now(), since = entered.get(key) || null;
+    if (b.channelId) entered.set(key, at); else entered.delete(key);
+    // Le bot lui-même (Convive) n'est pas un membre à suivre.
+    if (b.id === bot.client.user.id) return;
+    const cfg = bot.cfg(g.id).logs;
+    if (!cfg.enabled || !cfg.events.voice) return;
+    const member = b.member || a.member, user = (member && member.user) || bot.client.users.cache.get(b.id);
+    const nameOf = id => { const c = id && g.channels.cache.get(id); return c ? c.name : null; };
+    bot.event(g.id, !a.channelId ? 'voice.join' : !b.channelId ? 'voice.leave' : 'voice.move', b.id,
+      { tag: user ? user.tag : null, from: a.channelId, fromName: nameOf(a.channelId), to: b.channelId, toName: nameOf(b.channelId), since });
     const ch = target(g, 'voice');
     if (!ch) return;
-    const who = b.member ? b.member.toString() : `<@${b.id}>`;
-    if (!a.channelId) await send(ch, E(0x22C55E, '🔊 Vocal rejoint').setDescription(`${who} → <#${b.channelId}>`));
-    else if (!b.channelId) await send(ch, E(0x64748B, '🔇 Vocal quitté').setDescription(`${who} ← <#${a.channelId}>`));
-    else await send(ch, E(0x3B82F6, '🔁 Changement de vocal').setDescription(`${who} : <#${a.channelId}> → <#${b.channelId}>`));
+    const room = id => `<#${id}>`;
+    const stay = since ? [{ name: 'Durée', value: U.human(at - since) }] : [];
+    const entry = since ? [{ name: 'Entrée', value: when(since) }] : [];
+    const card = (color, title) => named(E(color, title), member, user, b.id).setDescription(`<@${b.id}>`);
+    if (!a.channelId) await send(ch, card(0x22C55E, '🔊 Entrée en vocal').addFields({ name: 'Salon', value: room(b.channelId) }, { name: 'Entrée', value: when(at) }));
+    else if (!b.channelId) await send(ch, card(0xEF4444, '🔇 Sortie de vocal').addFields({ name: 'Salon', value: room(a.channelId) }, ...entry, { name: 'Sortie', value: when(at) }, ...stay));
+    else await send(ch, card(0x3B82F6, '🔁 Changement de vocal').addFields({ name: 'Salon quitté', value: room(a.channelId), inline: true }, { name: 'Nouveau salon', value: room(b.channelId), inline: true }, ...entry, { name: 'Changement', value: when(at) }, ...stay));
   }
   async function channel(c, kind) {
     if (!c.guild) return;
@@ -111,5 +137,5 @@ module.exports = (bot) => {
       .addFields({ name: 'Salon', value: inv.channel ? inv.channel.toString() : '—', inline: true }, { name: 'Utilisations max.', value: String(inv.maxUses || '∞'), inline: true }));
   }
 
-  return { memberJoin, memberLeave, memberUpdate, messageDelete, bulkDelete, messageUpdate, ban, voice, channel, role, invite };
+  return { memberJoin, memberLeave, memberUpdate, messageDelete, bulkDelete, messageUpdate, ban, voice, voiceReset, channel, role, invite };
 };
